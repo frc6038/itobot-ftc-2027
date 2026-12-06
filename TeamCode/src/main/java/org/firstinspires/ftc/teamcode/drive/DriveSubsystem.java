@@ -23,9 +23,20 @@ public final class DriveSubsystem {
 
     public void drive(double rawStrafe, double rawForward, double rawRotation, boolean fieldCentric,
                       boolean precisionMode, double precisionScale, boolean headingHoldEnabled) {
+        drive(rawStrafe, rawForward, rawRotation, fieldCentric, precisionMode, precisionScale,
+                headingHoldEnabled, false, 0.0);
+    }
+
+    public void drive(double rawStrafe, double rawForward, double rawRotation, boolean fieldCentric,
+                      boolean precisionMode, double precisionScale, boolean headingHoldEnabled,
+                      boolean aimEnabled, double aimRotation) {
         double heading = headingSource.getHeadingRadians();
         DriveIntent intent = inputProcessor.process(rawStrafe, rawForward, rawRotation, precisionMode, precisionScale);
-        if (Math.abs(intent.rotation) > manualRotationThreshold || !headingHoldEnabled) {
+        if (aimEnabled) {
+            // Camera output is already tuned and limited: do not apply joystick shaping to it.
+            headingController.captureCurrentHeading(heading);
+            intent = intent.withRotation(Double.isFinite(aimRotation) ? aimRotation : 0.0);
+        } else if (Math.abs(intent.rotation) > manualRotationThreshold || !headingHoldEnabled) {
             headingController.captureCurrentHeading(heading);
         } else {
             intent = intent.withRotation(headingController.calculate(heading));

@@ -42,9 +42,43 @@ public final class VisionPortalVisionIO implements VisionSystem {
                     detection.ftcPose.range * INCHES_TO_METERS,
                     Math.toRadians(detection.ftcPose.bearing),
                     Math.toRadians(detection.ftcPose.yaw),
-                    System.nanoTime());
+                    detection.frameAcquisitionNanoTime);
         }
         return TargetObservation.NONE;
+    }
+
+    /** BIOBUZZ scoring selection, for an upright camera facing the launch direction. */
+    public TargetObservation getScorableTarget(String alliance, long nowNanos) {
+        if (!"RED".equals(alliance) && !"BLUE".equals(alliance)) {
+            return TargetObservation.NONE;
+        }
+        TargetObservation best = TargetObservation.NONE;
+        for (AprilTagDetection detection : aprilTagProcessor.getDetections()) {
+            if (!(detection instanceof AprilTagClusterDetection) || detection.ftcPose == null) {
+                continue;
+            }
+            AprilTagClusterDetection cluster = (AprilTagClusterDetection) detection;
+            if (cluster.metadata == null || cluster.metadata.name == null) {
+                continue;
+            }
+            String name = cluster.metadata.name;
+            if (!(name.equals(alliance + " SCORING") || name.equals(alliance + " AUDIENCE"))
+                    || !Double.isFinite(detection.ftcPose.roll)
+                    || Math.abs(detection.ftcPose.roll) >= 90.0
+                    || !Double.isFinite(detection.ftcPose.range) || detection.ftcPose.range <= 0.0
+                    || !Double.isFinite(detection.ftcPose.bearing)) {
+                continue;
+            }
+            TargetObservation candidate = new TargetObservation(true, name,
+                    detection.ftcPose.range * INCHES_TO_METERS,
+                    Math.toRadians(detection.ftcPose.bearing),
+                    Math.toRadians(detection.ftcPose.yaw), detection.frameAcquisitionNanoTime);
+            if (candidate.isFresh(nowNanos, RobotConfig.Vision.MAX_TARGET_AGE_NANOS)
+                    && (!best.visible || Math.abs(candidate.bearingRadians) < Math.abs(best.bearingRadians))) {
+                best = candidate;
+            }
+        }
+        return best;
     }
 
     private static String identityOf(AprilTagDetection detection) {
