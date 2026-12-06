@@ -2,7 +2,7 @@
 
 Team 6038 ITOBOT's 2026–2027 BIOBUZZ robot platform, built on the official FTC SDK 12.0 base.
 
-Team-owned code lives in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode`. The platform provides a pure, tested mecanum drive core; REV hardware adapters; OTOS localization; target-relative AprilTag vision; and standalone bring-up diagnostics. Game-specific mechanisms and autonomous paths do not belong in this foundation.
+Team-owned code lives in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode`. The platform provides a pure, tested mecanum drive core; REV hardware adapters; OTOS localization; target-relative AprilTag vision; and standalone bring-up diagnostics. It includes the current TeleOp mechanisms and camera aiming; autonomous routines remain future work.
 
 Start with [Architecture](docs/ARCHITECTURE.md), [Hardware and calibration](docs/HARDWARE.md), [branching](docs/BRANCHING.md), and [milestones](docs/MILESTONES.md). Before powering a drivetrain, run **ITOBOT Diag: Drive Motor Direction** with wheels clear of the floor.
 
@@ -10,6 +10,28 @@ The upstream SDK is deliberately left intact. To update it, add the official FTC
 
 ---
 
+## Robot kodu ve kullanım
+
+Bu proje FTC BIOBUZZ robotunun Android Studio projesidir. Ana sürüş modu **ITOBOT: Main TeleOp** adını taşır. Android Studio'da TeamCode uygulamasını Control Hub'a yükleyin; Driver Station üzerinden bu modu seçin.
+
+- Sol çubuk robotun önüne göre ileri/geri ve yana hareket ettirir; sağ çubuk döndürür. RB hassas sürüştür, B yön tutmayı açar ve A IMU yönünü sıfırlar.
+- START ile iki shooter tam güçte ve zıt yönlerde çalışmaya başlar. X basılıyken intake, Y basılıyken intake ve feeder çalışır. X ve Y birlikte basılıysa ikisi durur. STOP ile motorlar durur.
+- Webcam Robot Configuration'da `Webcam 1` olarak tanımlanmalı, dik ve atış yönüne bakmalıdır. INIT sırasında gamepad 1 D-pad sol ile RED, sağ ile BLUE seçilir. İttifak seçilmeden otomatik nişan çalışmaz.
+- LB basılıyken kamera seçilen ittifakın puanlanabilir CELL AprilTag grubuna yatay yönde döner. Sol çubukla sürüş devam eder; sağ çubuğu oynatmak otomatik dönüşü bırakır. Hedef görünmezse otomatik dönüş durur. Kamera yoksa manuel sürüş kullanılabilir.
+- Kamera CELL grubunun adını ve roll açısını kontrol eder; yukarı dönük olduğu değerlendirilen hedefi seçer. Değerler kamera montajı ve robot üzerinde ayar gerektirir. Bu özellik otomatik ateş etmez, mesafe ayarlamaz ve hedefi aramak için robotu döndürmez.
+
+| Expansion Hub motor portu (önerilen) | Robot Configuration adı |
+| --- | --- |
+| 0 | `intake` |
+| 1 | `shooterLeft` |
+| 2 | `shooterRight` |
+| 3 | `feeder` |
+
+Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidir; kod port numarasına değil bu adlara bakar. Sürüş motorları `frontLeft`, `frontRight`, `rearLeft`, `rearRight` ve IMU `imu` adlarını kullanır. Ayrıntılar ve kamera kalibrasyonu için [donanım rehberine](docs/HARDWARE.md) bakın.
+
+İlk denemede robotu sabitleyip tekerlekleri yerden kaldırın ve atış alanını boş tutun. Shooter'lar START ile hemen çalışır. Kamera ve nişan yönü gerçek robotta doğrulanmalıdır. FLOWER'dan toplama ve atış otonomu henüz uygulanmadı.
+
+---
 ## FTC SDK notice
 
 This repository contains the public FTC SDK for the BIOBUZZ (2026-2027) competition season.
