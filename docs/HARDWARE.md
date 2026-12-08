@@ -17,7 +17,7 @@
 - Initial gain 0.8/radian, maximum turn 0.25, tolerance 1.5 degrees. Adjust
   `RobotConfig.Vision` after checking bearing sign and camera/shooter alignment on the robot.
   The bearing offset starts at zero and assumes the optical axis matches launch direction.
-- Aim does not trigger feeder or judge shooter readiness. X/Y mechanism controls remain manual.
+- Aim does not trigger feeder or judge shooter readiness. X/Y/LT mechanism controls remain manual.
 
 References: [FIRST AprilTag cluster targeting](https://ftc-docs.firstinspires.org/en/latest/tech_tips/tech-tips/tech-tip-apriltag-clusters/tech-tip-apriltag-clusters.html),
 [BIOBUZZ TU12 manual](https://ftc-resources.firstinspires.org/ftc/game/manual?fid=71b3f40c-229b-4af1-a51a-08adafb29597).
@@ -44,7 +44,9 @@ Motor model, gear ratio, wheel diameter, OTOS offset/scalars, hub orientation, c
 | Control Hub | 2 | frontRight |
 | Control Hub | 3 | rearRight |
 | Expansion Hub | 0 | intake |
-| Expansion Hub | 1-3 | Reserved |
+| Expansion Hub | 1 | shooterLeft |
+| Expansion Hub | 2 | shooterRight |
+| Expansion Hub | 3 | feeder |
 
 Connect the Expansion Hub using RS485 and XT30 power
 with the robot powered off.
@@ -56,10 +58,13 @@ The current drivetrain operates without encoders.
 - Hardware name: intake
 - Run mode: RUN_WITHOUT_ENCODER
 - Initial direction: FORWARD (requires physical validation)
-- Initial power: 0.25
-- Gamepad 1 RT: intake
-- Gamepad 1 LT: outtake
-- Both triggers or neither: stop
+- Forward power: 1.0; reverse power: 0.75
+- Gamepad 1 X: intake forward
+- Gamepad 1 Y: intake forward and feeder on
+- Hold gamepad 1 LT past the 0.10 deadband: intake reverse, feeder off
+- Release LT: reverse stops; release all controls: intake and feeder stop
+- X + Y or LT + X/Y: intake and feeder stop
+- Disabling intake also keeps the feeder stopped
 - Diagnostic: ITOBOT Diag: Intake
 - Configuration: RobotConfig.Intake
 

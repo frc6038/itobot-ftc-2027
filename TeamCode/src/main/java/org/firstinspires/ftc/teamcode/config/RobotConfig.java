@@ -32,7 +32,7 @@ public final class RobotConfig {
                 DcMotor.Direction.FORWARD;
 
         public static final double INTAKE_POWER = 1.0;
-        public static final double OUTTAKE_POWER = 0.25;
+        public static final double OUTTAKE_POWER = 0.75;
         public static final double TRIGGER_DEADBAND = 0.10;
     }
 
