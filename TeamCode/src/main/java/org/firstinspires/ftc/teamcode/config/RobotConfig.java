@@ -40,7 +40,7 @@ public final class RobotConfig {
         public static final String LEFT_NAME = "shooterLeft";
         public static final String RIGHT_NAME = "shooterRight";
         public static final String FEEDER_NAME = "feeder";
-        public static final double POWER = 1.0;
+        public static final double POWER = 0.95;
         public static final DcMotor.Direction LEFT_DIRECTION = DcMotor.Direction.FORWARD;
         public static final DcMotor.Direction RIGHT_DIRECTION = DcMotor.Direction.REVERSE;
         public static final DcMotor.Direction FEEDER_DIRECTION = DcMotor.Direction.REVERSE;

@@ -5,11 +5,10 @@ import org.firstinspires.ftc.teamcode.mechanisms.intake.IntakeIO;
 import org.firstinspires.ftc.teamcode.mechanisms.intake.IntakeSubsystem;
 import org.junit.Test;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.*;
 
 public final class MainTeleOpIntakeControlsTest {
+
     private static final double EPSILON = 1e-9;
 
     private static final class FakeIntakeIO implements IntakeIO {
@@ -22,60 +21,87 @@ public final class MainTeleOpIntakeControlsTest {
     }
 
     private final FakeIntakeIO io = new FakeIntakeIO();
-    private final IntakeSubsystem intake = new IntakeSubsystem(io,
-            RobotConfig.Intake.INTAKE_POWER, RobotConfig.Intake.OUTTAKE_POWER,
-            RobotConfig.Intake.TRIGGER_DEADBAND);
+
+    private final IntakeSubsystem intake = new IntakeSubsystem(
+            io,
+            RobotConfig.Intake.INTAKE_POWER,
+            RobotConfig.Intake.OUTTAKE_POWER,
+            RobotConfig.Intake.TRIGGER_DEADBAND
+    );
 
     @Test
-    public void everyButtonCombinationHasExpectedIntakeAndFeederOutput() {
-        assertControls(false, false, 0.0, 0.0, false);
-        assertControls(true, false, 0.0, 1.0, false);
-        assertControls(false, true, 0.0, 1.0, true);
-        assertControls(true, true, 0.0, 0.0, false);
-        assertControls(false, false, 1.0, -0.75, false);
-        assertControls(true, false, 1.0, 0.0, false);
-        assertControls(false, true, 1.0, 0.0, false);
-        assertControls(true, true, 1.0, 0.0, false);
+    public void everyInputCombinationHasExpectedOutput() {
+        assertControls(0.0, 0.0, false, 0.0, false);
+        assertControls(1.0, 0.0, false, 1.0, false);
+        assertControls(0.0, 1.0, false, 1.0, true);
+        assertControls(0.0, 0.0, true, -0.75, false);
+
+        assertControls(1.0, 1.0, false, 0.0, false);
+        assertControls(1.0, 0.0, true, 0.0, false);
+        assertControls(0.0, 1.0, true, 0.0, false);
+        assertControls(1.0, 1.0, true, 0.0, false);
     }
 
     @Test
     public void releasingControlsStopsBothMechanisms() {
-        assertControls(false, true, 0.0, 1.0, true);
-        assertControls(false, false, 0.0, 0.0, false);
-        assertControls(false, false, 1.0, -0.75, false);
-        assertControls(false, false, 0.0, 0.0, false);
+        assertControls(0.0, 1.0, false, 1.0, true);
+        assertControls(0.0, 0.0, false, 0.0, false);
+
+        assertControls(0.0, 0.0, true, -0.75, false);
+        assertControls(0.0, 0.0, false, 0.0, false);
     }
 
     @Test
-    public void triggerDeadbandDoesNotConflictWithForwardOrFeeder() {
+    public void leftTriggerDeadbandIsRespected() {
         double deadband = RobotConfig.Intake.TRIGGER_DEADBAND;
-        assertControls(false, false, deadband, 0.0, false);
-        assertControls(false, true, deadband, 1.0, true);
-        assertControls(true, false, deadband + 0.01, 0.0, false);
-        assertControls(false, false, deadband + 0.01, -0.75, false);
+
+        assertControls(deadband, 0.0, false, 0.0, false);
+        assertControls(deadband + 0.01, 0.0, false, 1.0, false);
+        assertControls(deadband, 1.0, false, 1.0, true);
     }
 
     @Test
-    public void invalidTriggerStopsBothMechanisms() {
-        assertControls(false, true, 0.0, 1.0, true);
-        assertControls(false, true, Double.NaN, 0.0, false);
-        assertControls(false, false, Double.POSITIVE_INFINITY, 0.0, false);
+    public void rightTriggerDeadbandIsRespected() {
+        double deadband = RobotConfig.Intake.TRIGGER_DEADBAND;
+
+        assertControls(0.0, deadband, false, 0.0, false);
+        assertControls(0.0, deadband + 0.01, false, 1.0, true);
+        assertControls(1.0, deadband, false, 1.0, false);
+    }
+
+    @Test
+    public void invalidInputsStopBothMechanisms() {
+        assertControls(0.0, 1.0, false, 1.0, true);
+
+        assertControls(Double.NaN, 1.0, false, 0.0, false);
+        assertControls(1.0, Double.NaN, false, 0.0, false);
+        assertControls(Double.POSITIVE_INFINITY, 0.0, false, 0.0, false);
+        assertControls(0.0, Double.NEGATIVE_INFINITY, true, 0.0, false);
     }
 
     @Test
     public void disabledIntakeCannotRunFeeder() {
-        assertFalse(MainTeleOp.updateIntakeControls(null, false, true, 0.0));
+        assertFalse(MainTeleOp.updateIntakeControls(
+                null, 0.0, 1.0, false
+        ));
     }
 
-    private void assertControls(boolean x, boolean y, double leftTrigger,
-            double expectedIntakePower, boolean expectedFeeder) {
-        boolean feeder = MainTeleOp.updateIntakeControls(intake, x, y, leftTrigger);
-        assertEquals(expectedIntakePower, io.power, EPSILON);
-        assertEquals(expectedIntakePower, intake.getCommandedPower(), EPSILON);
-        if (expectedFeeder) {
-            assertTrue(feeder);
-        } else {
-            assertFalse(feeder);
-        }
+    private void assertControls(
+            double leftTrigger,
+            double rightTrigger,
+            boolean reverse,
+            double expectedPower,
+            boolean expectedFeeder
+    ) {
+        boolean feeder = MainTeleOp.updateIntakeControls(
+                intake,
+                leftTrigger,
+                rightTrigger,
+                reverse
+        );
+
+        assertEquals(expectedPower, io.power, EPSILON);
+        assertEquals(expectedPower, intake.getCommandedPower(), EPSILON);
+        assertEquals(expectedFeeder, feeder);
     }
 }
