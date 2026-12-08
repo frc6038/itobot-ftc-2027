@@ -64,7 +64,8 @@ public final class MainTeleOp extends OpMode {
         }
 
         telemetry.addData("Intake", intake != null ? "Ready" : "Disabled");
-        telemetry.addLine("X: intake; Y: intake + feeder; shooters start at full power");
+        telemetry.addLine("X: intake; Y: intake + feeder; hold LT: reverse intake");
+        telemetry.addLine("Conflicting intake controls stop intake and feeder; shooters start at full power");
         telemetry.addLine("Drive ready: robot-centric; A zeroes heading; RB precision; B heading hold");
         telemetry.addLine("Before START: D-pad left RED / right BLUE. Hold LB to aim horizontally.");
         telemetry.addData("Camera", cameraStatus);
@@ -80,7 +81,7 @@ public final class MainTeleOp extends OpMode {
         telemetry.addLine("D-pad left: RED; D-pad right: BLUE");
         telemetry.addData("Alliance", alliance);
         telemetry.addData("Camera", cameraStatus);
-        telemetry.addLine("Hold LB: horizontal aim; X intake; Y intake + feeder");
+        telemetry.addLine("Hold LB: horizontal aim; X intake; Y intake + feeder; hold LT reverse");
         telemetry.update();
     }
 
@@ -105,17 +106,17 @@ public final class MainTeleOp extends OpMode {
                 false, gamepad1.right_bumper, RobotConfig.Drive.PRECISION_SCALE,
                 gamepad1.b && !gamepad1.left_bumper,
                 aiming, horizontalAim.calculate(target, now));
+        boolean feed = updateIntakeControls(intake, gamepad1.left_trigger, gamepad1.right_trigger,
+                gamepad1.x);
+        feeder.setPower(feed ? 1.0 : 0.0);
         if (intake != null) {
-            boolean intakeOnly = gamepad1.x && !gamepad1.y;
-            boolean intakeAndFeed = gamepad1.y && !gamepad1.x;
-            intake.update(intakeOnly || intakeAndFeed ? 1.0 : 0.0, 0.0);
-            feeder.setPower(intakeAndFeed ? 1.0 : 0.0);
             telemetry.addData(
                     "Intake commanded power",
                     "%.2f",
                     intake.getCommandedPower()
             );
         }
+        telemetry.addData("Feeder", feed ? "On" : "Off");
 
         telemetry.addData("Frame", "robot-centric");
         telemetry.addData("Heading hold", gamepad1.b && !gamepad1.left_bumper);
@@ -129,6 +130,32 @@ public final class MainTeleOp extends OpMode {
             telemetry.addData("Aim bearing (deg)", "%.1f", Math.toDegrees(target.bearingRadians));
         }
         telemetry.update();
+    }
+
+    static boolean updateIntakeControls(IntakeSubsystem intake, double leftTrigger, double rightTrigger,
+            boolean reverse) {
+        if (intake == null) {
+            return false;
+        }
+        if (!Double.isFinite(leftTrigger) || !Double.isFinite(rightTrigger)) {
+            intake.stop();
+            return false;
+        }
+        final double deadband = RobotConfig.Intake.TRIGGER_DEADBAND;
+	final boolean forward = leftTrigger > deadband;
+	final boolean feed = rightTrigger > deadband;
+
+	if((forward && feed) || (reverse && (forward || feed)))
+	{
+	    intake.stop();
+	    return false;
+	}
+	intake.update(
+	    forward || feed ? 1.0 : 0.0,
+	    reverse ? 1.0 : 0.0
+	);
+
+	return feed && !reverse;
     }
 
     private static void configureMotor(DcMotorEx motor, DcMotor.Direction direction) {
