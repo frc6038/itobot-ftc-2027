@@ -54,7 +54,8 @@ public final class MainTeleOp extends OpMode {
         configureMotor(feeder, RobotConfig.Shooter.FEEDER_DIRECTION);
 
         horizontalAim = new HorizontalAimController(RobotConfig.Vision.AIM_KP,
-                RobotConfig.Vision.AIM_MAX_TURN, RobotConfig.Vision.AIM_TOLERANCE_RADIANS,
+                RobotConfig.Vision.AIM_MIN_TURN, RobotConfig.Vision.AIM_MAX_TURN,
+                RobotConfig.Vision.AIM_TOLERANCE_RADIANS,
                 RobotConfig.Vision.AIM_BEARING_OFFSET_RADIANS, RobotConfig.Vision.MAX_TARGET_AGE_NANOS);
         try {
             vision = new VisionPortalVisionIO(hardwareMap);
@@ -64,7 +65,7 @@ public final class MainTeleOp extends OpMode {
         }
 
         telemetry.addData("Intake", intake != null ? "Ready" : "Disabled");
-        telemetry.addLine("X: intake; Y: intake + feeder; shooters start at full power");
+        telemetry.addLine("LT: intake; RT: intake + feeder; shooters start at full power");
         telemetry.addLine("Drive ready: robot-centric; A zeroes heading; RB precision; B heading hold");
         telemetry.addLine("Before START: D-pad left RED / right BLUE. Hold LB to aim horizontally.");
         telemetry.addData("Camera", cameraStatus);
@@ -80,7 +81,7 @@ public final class MainTeleOp extends OpMode {
         telemetry.addLine("D-pad left: RED; D-pad right: BLUE");
         telemetry.addData("Alliance", alliance);
         telemetry.addData("Camera", cameraStatus);
-        telemetry.addLine("Hold LB: horizontal aim; X intake; Y intake + feeder");
+        telemetry.addLine("Hold LB: horizontal aim; LT intake; RT intake + feeder");
         telemetry.update();
     }
 
@@ -101,13 +102,16 @@ public final class MainTeleOp extends OpMode {
         // Moving the right stick overrides the assist immediately, even with LB held.
         boolean aiming = gamepad1.left_bumper
                 && Math.abs(gamepad1.right_stick_x) <= RobotConfig.Drive.INPUT_DEADBAND;
+        double aimTurn = horizontalAim.calculate(target, now);
         drive.drive(gamepad1.left_stick_x, -gamepad1.left_stick_y, gamepad1.right_stick_x,
                 false, gamepad1.right_bumper, RobotConfig.Drive.PRECISION_SCALE,
                 gamepad1.b && !gamepad1.left_bumper,
-                aiming, horizontalAim.calculate(target, now));
+                aiming, aimTurn);
         if (intake != null) {
-            boolean intakeOnly = gamepad1.x && !gamepad1.y;
-            boolean intakeAndFeed = gamepad1.y && !gamepad1.x;
+            boolean intakeOnly = gamepad1.left_trigger > RobotConfig.Intake.TRIGGER_DEADBAND
+                    && gamepad1.right_trigger <= RobotConfig.Intake.TRIGGER_DEADBAND;
+            boolean intakeAndFeed = gamepad1.right_trigger > RobotConfig.Intake.TRIGGER_DEADBAND
+                    && gamepad1.left_trigger <= RobotConfig.Intake.TRIGGER_DEADBAND;
             intake.update(intakeOnly || intakeAndFeed ? 1.0 : 0.0, 0.0);
             feeder.setPower(intakeAndFeed ? 1.0 : 0.0);
             telemetry.addData(
@@ -124,6 +128,7 @@ public final class MainTeleOp extends OpMode {
         telemetry.addData("Aim", !aiming ? "Manual" : !horizontalAim.hasTarget(target, now)
                 ? "No valid target - no auto turn" : horizontalAim.isAligned(target, now)
                 ? "Aligned" : "Turning");
+        telemetry.addData("Aim turn command", "%.2f", aiming ? aimTurn : 0.0);
         if (target.visible) {
             telemetry.addData("Aim target", target.identity);
             telemetry.addData("Aim bearing (deg)", "%.1f", Math.toDegrees(target.bearingRadians));

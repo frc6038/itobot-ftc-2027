@@ -7,18 +7,21 @@ import org.firstinspires.ftc.teamcode.vision.TargetObservation;
 public final class HorizontalAimController {
     private final double kp;
     private final double maxTurn;
+    private final double minTurn;
     private final double tolerance;
     private final double bearingOffset;
     private final long maxAgeNanos;
 
-    public HorizontalAimController(double kp, double maxTurn, double tolerance,
+    public HorizontalAimController(double kp, double minTurn, double maxTurn, double tolerance,
                                    double bearingOffset, long maxAgeNanos) {
-        if (!Double.isFinite(kp) || kp <= 0 || !Double.isFinite(maxTurn)
-                || maxTurn <= 0 || maxTurn > 1 || !Double.isFinite(tolerance)
+        if (!Double.isFinite(kp) || kp <= 0 || !Double.isFinite(minTurn)
+                || minTurn <= 0 || !Double.isFinite(maxTurn)
+                || maxTurn < minTurn || maxTurn > 1 || !Double.isFinite(tolerance)
                 || tolerance < 0 || !Double.isFinite(bearingOffset) || maxAgeNanos <= 0) {
             throw new IllegalArgumentException("Invalid horizontal aim configuration");
         }
         this.kp = kp;
+        this.minTurn = minTurn;
         this.maxTurn = maxTurn;
         this.tolerance = tolerance;
         this.bearingOffset = bearingOffset;
@@ -40,6 +43,11 @@ public final class HorizontalAimController {
             return 0.0;
         }
         // Same bearing-to-drive convention as AutoAlignController.
-        return MathUtil.clamp(-(target.bearingRadians - bearingOffset) * kp, -maxTurn, maxTurn);
+        double error = target.bearingRadians - bearingOffset;
+        double output = MathUtil.clamp(-error * kp, -maxTurn, maxTurn);
+        if (Math.abs(output) < minTurn) {
+            output = Math.copySign(minTurn, output);
+        }
+        return output;
     }
 }

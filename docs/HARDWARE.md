@@ -14,7 +14,7 @@
 - Missing/stale targets command zero automatic turn. The 100 ms limit uses the original
   frame acquisition time, not the time the result was read. A missing camera leaves manual
   driving available; the Driver Station reports the initialization error.
-- Initial gain 0.8/radian, maximum turn 0.25, tolerance 1.5 degrees. Adjust
+- Initial gain 2.5/radian, minimum turn 0.22, maximum turn 0.60, tolerance 2.5 degrees. Adjust
   `RobotConfig.Vision` after checking bearing sign and camera/shooter alignment on the robot.
   The bearing offset starts at zero and assumes the optical axis matches launch direction.
 - Aim does not trigger feeder or judge shooter readiness. X/Y mechanism controls remain manual.
@@ -57,8 +57,8 @@ The current drivetrain operates without encoders.
 - Run mode: RUN_WITHOUT_ENCODER
 - Initial direction: FORWARD (requires physical validation)
 - Initial power: 0.25
-- Gamepad 1 RT: intake
-- Gamepad 1 LT: outtake
+- Gamepad 1 LT: intake
+- Gamepad 1 RT: intake + feeder (shoot)
 - Both triggers or neither: stop
 - Diagnostic: ITOBOT Diag: Intake
 - Configuration: RobotConfig.Intake

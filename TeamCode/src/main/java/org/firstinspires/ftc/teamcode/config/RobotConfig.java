@@ -40,7 +40,7 @@ public final class RobotConfig {
         public static final String LEFT_NAME = "shooterLeft";
         public static final String RIGHT_NAME = "shooterRight";
         public static final String FEEDER_NAME = "feeder";
-        public static final double POWER = 1.0;
+        public static final double POWER = 0.95;
         public static final DcMotor.Direction LEFT_DIRECTION = DcMotor.Direction.FORWARD;
         public static final DcMotor.Direction RIGHT_DIRECTION = DcMotor.Direction.REVERSE;
         public static final DcMotor.Direction FEEDER_DIRECTION = DcMotor.Direction.REVERSE;
@@ -72,9 +72,10 @@ public final class RobotConfig {
     public static final class Vision {
         public static final String CAMERA_NAME = "Webcam 1";
         // Initial tuning assumes an upright camera pointing along the launch direction.
-        public static final double AIM_KP = 0.8;
-        public static final double AIM_MAX_TURN = 0.25;
-        public static final double AIM_TOLERANCE_RADIANS = Math.toRadians(1.5);
+        public static final double AIM_KP = 2.5;
+        public static final double AIM_MIN_TURN = 0.22;
+        public static final double AIM_MAX_TURN = 0.60;
+        public static final double AIM_TOLERANCE_RADIANS = Math.toRadians(2.5);
         public static final double AIM_BEARING_OFFSET_RADIANS = 0.0;
         // Assist fails safe if the observation is older than this; tune with camera FPS.
         public static final long MAX_TARGET_AGE_NANOS = 100_000_000L;
