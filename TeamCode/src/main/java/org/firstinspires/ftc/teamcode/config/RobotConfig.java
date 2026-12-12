@@ -46,6 +46,22 @@ public final class RobotConfig {
         public static final DcMotor.Direction FEEDER_DIRECTION = DcMotor.Direction.REVERSE;
     }
 
+    public static final class TimedAuto {
+        public static final double SPINUP_SECONDS = 3.0;
+        public static final double SHOOT_SECONDS = 5.0;
+        public static final double REVERSE_POWER = 1.0;
+        public static final double REVERSE_SECONDS = 0.8;
+        public static final double RIGHT_TURN_POWER = 1.0;
+        public static final double RIGHT_TURN_MIN_POWER = 0.40;
+        public static final double RIGHT_TURN_KP = 0.025; // Power per degree of remaining error.
+        public static final double RIGHT_TURN_TOLERANCE_DEGREES = 2.0;
+        public static final double RIGHT_TURN_DEGREES = 90.0;
+        public static final double RIGHT_TURN_TIMEOUT_SECONDS = 4.0;
+        public static final double TURN_BRAKE_SECONDS = 0.25;
+        public static final double FORWARD_POWER = 0.90;
+        public static final double FORWARD_SECONDS = 1.5;
+    }
+
     public static final class Imu {
         public static final String NAME = "imu";
         public static final RevHubOrientationOnRobot.LogoFacingDirection LOGO_DIRECTION =

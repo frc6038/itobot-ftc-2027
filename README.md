@@ -32,6 +32,29 @@ Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidi
 İlk denemede robotu sabitleyip tekerlekleri yerden kaldırın ve atış alanını boş tutun. Shooter'lar START ile hemen çalışır. Kamera ve nişan yönü gerçek robotta doğrulanmalıdır. FLOWER'dan toplama ve atış otonomu henüz uygulanmadı.
 
 ---
+## Süre bazlı otonom denemesi
+
+Driver Station otonom listesinden **ITOBOT: Timed Shoot Test** seçin. INIT sırasında motorlar
+durur; START ile şu sıra başlar:
+
+| Aşama | Süre | Komut |
+| --- | --- | --- |
+| Shooter hızlanması | 3 s | İki shooter mevcut `RobotConfig.Shooter.POWER` değerinde (%95) |
+| Topları atma | 5 s | Shooter açık, intake ve feeder %100 |
+| Geri sürüş | 0,8 s | Sürüş %100; shooter, intake ve feeder durur |
+| Sağa dönüş | IMU ile 90° | Açı hatasına göre %40–100 güç; ±2° içinde 0,25 s durabilirse tamamlanır; 4 s zaman aşımı |
+| Dönüş freni | 0,25 s | Sürüş motorları BRAKE ile durur |
+| Düz ilerleme | 1,5 s | Sürüş %90 |
+| Bitiş | — | Tüm motorlar durur |
+
+Süreler ve sürüş güçleri `RobotConfig.TimedAuto` içinde ayarlanır. STOP her aşamada
+motorları durdurur. Dönüş IMU ile ölçülür; düz sürüşte kamera veya encoder ile rota düzeltmesi yapılmaz;
+FLOWER'ın yerini bilmez ve belirli bir mesafe veya dönüş açısı garanti etmez.
+Robot başlangıçta atış yönüne elle yerleştirilmelidir. IMU montaj yönü RobotConfig.Imu ile
+eşleşmelidir. Hedefe yaklaştıkça güç azalır, tolerans içinde sıfırlanır; fazla dönüşte
+ters yönde düzeltir. Minimum %40 düzeltme gücü bazı robotlarda salınım yapabilir;
+gerçek son açı ve kazanç sahada ayarlanmalıdır. FLOWER'dan otomatik top alma henüz eklenmedi.
+
 ## FTC SDK notice
 
 This repository contains the public FTC SDK for the BIOBUZZ (2026-2027) competition season.
