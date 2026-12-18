@@ -1,5 +1,8 @@
 package org.firstinspires.ftc.teamcode.mechanisms.shooter;
 
+import static com.qualcomm.robotcore.hardware.DcMotor.RunMode.*;
+import static com.qualcomm.robotcore.hardware.DcMotor.ZeroPowerBehavior.*;
+
 import static org.junit.Assert.*;
 
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -9,17 +12,12 @@ import org.junit.Test;
 import java.lang.reflect.Proxy;
 
 public class ShooterSubsystemTest {
-    private long ms;
-
-    static class Motor {
-        double velocity, power;
-        boolean failStop, failStart, enabled = true, modeOk = true, pidf = true;
-        int position, zeroTargets;
-
-        DcMotorEx feederMock() {
-            modeOk = false; // RUN_WITHOUT_ENCODER for the power-controlled feeder.
-            return mock();
-        }
+    static final class Motor {
+        double speed, power, amps = 1;
+        boolean failStop, failWrite, enabled = true, supportsCurrent = true;
+        int position, reads;
+        DcMotorEx.RunMode mode = RUN_WITHOUT_ENCODER;
+        DcMotorEx.ZeroPowerBehavior behavior = BRAKE;
 
         DcMotorEx mock() {
             return (DcMotorEx)
@@ -29,29 +27,29 @@ public class ShooterSubsystemTest {
                             (proxy, method, args) -> {
                                 switch (method.getName()) {
                                     case "getMode":
-                                        return modeOk
-                                                ? DcMotorEx.RunMode.RUN_USING_ENCODER
-                                                : DcMotorEx.RunMode.RUN_WITHOUT_ENCODER;
-                                    case "getPIDFCoefficients":
-                                        com.qualcomm.robotcore.hardware.PIDFCoefficients gains =
-                                                new com.qualcomm.robotcore.hardware
-                                                        .PIDFCoefficients();
-                                        if (pidf) gains.p = 1; // Synthetic readback only.
-                                        return gains;
+                                        return mode;
                                     case "isMotorEnabled":
                                         return enabled;
+                                    case "getCurrent":
+                                        if (!supportsCurrent)
+                                            throw new UnsupportedOperationException();
+                                        return amps;
                                     case "getVelocity":
-                                        return velocity;
+                                        reads++;
+                                        return speed;
                                     case "getCurrentPosition":
+                                        reads++;
                                         return position;
-                                    case "setVelocity":
-                                        velocity = (double) args[0];
-                                        if (velocity == 0) zeroTargets++;
-                                        else if (failStart) throw new IllegalStateException();
+                                    case "setZeroPowerBehavior":
+                                        behavior = (DcMotorEx.ZeroPowerBehavior) args[0];
                                         return null;
+                                    case "getZeroPowerBehavior":
+                                        return behavior;
                                     case "setPower":
-                                        power = (double) args[0];
-                                        if (failStop) throw new IllegalStateException();
+                                        double command = (double) args[0];
+                                        if (command == 0 ? failStop : failWrite)
+                                            throw new IllegalStateException();
+                                        power = command;
                                         return null;
                                     default:
                                         throw new AssertionError(method);
@@ -60,28 +58,46 @@ public class ShooterSubsystemTest {
         }
     }
 
-    /** Synthetic encoder samples drive the production interlocks and the mock REV outputs. */
+    /** Synthetic plant and gains only. Left feedback remains at zero. */
     public static final class Rig {
-        private final Motor l = new Motor(), r = new Motor(), f = new Motor();
-        private long clock;
-        public final ShooterSubsystem shooter =
-                new ShooterSubsystem(
-                        l.mock(),
-                        r.mock(),
-                        f.feederMock(),
-                        new SpeedGate(1000, 1100),
-                        () -> clock,
-                        false);
+        final Motor l = new Motor(), r = new Motor(), f = new Motor();
+        final ShaftController controller = new ShaftController(1000, .006, .002, .001, .8);
+        int ms;
+        double voltage = 12;
+        public final ShooterSubsystem shooter;
 
         public Rig() {
-            shooter.trial();
+            this(false, true, Double.NaN, Double.NaN);
+            shooter.start();
         }
 
-        public void sample(int millis, double left, double right) {
-            clock = l.position = r.position = millis;
-            l.velocity = left;
-            r.velocity = right;
+        Rig(boolean disabled, boolean validated, double leftMax, double rightMax) {
+            shooter =
+                    new ShooterSubsystem(
+                            l.mock(),
+                            r.mock(),
+                            f.mock(),
+                            controller,
+                            () -> ms,
+                            () -> voltage,
+                            disabled,
+                            validated,
+                            leftMax,
+                            rightMax);
+        }
+
+        public void sample(int millis, double speed) {
+            ms = r.position = millis;
+            r.speed = speed;
             shooter.update();
+            assertEquals(l.power, r.power, 0);
+            assertEquals(0, l.reads);
+        }
+
+        void ready() {
+            for (int t = 20; t <= 600; t += 20) sample(t, 1000);
+            assertTrue(shooter.gate.ready);
+            assertTrue(shooter.feed(true));
         }
 
         public void assertFeed(boolean expected) {
@@ -90,116 +106,214 @@ public class ShooterSubsystemTest {
 
         public void assertStopped() {
             assertFeed(false);
-            assertEquals(0, l.velocity, 0);
-            assertEquals(0, r.velocity, 0);
+            assertEquals(0, l.power, 0);
+            assertEquals(0, r.power, 0);
+            assertEquals(0, controller.integralVolts, 0);
+            assertEquals(0, controller.power, 0);
+            assertFalse(shooter.gate.ready);
         }
     }
 
     @Test
-    public void feederDisableOrUnexpectedModeCutsAndLatchesAllOutputs() {
-        for (boolean disable : new boolean[] {false, true}) {
-            Rig rig = new Rig();
-            rig.sample(20, 1000, 1100);
-            rig.sample(220, 1000, 1100);
-            assertTrue(rig.shooter.feed(true));
-            if (disable) rig.f.enabled = false;
-            else rig.f.modeOk = true;
-            rig.sample(240, 1000, 1100);
-            rig.assertStopped();
-            assertFalse(rig.shooter.gate.fault.isEmpty());
+    public void singleEncoderRegulatesBothMotorsAndRecoversUnderLoad() {
+        Rig rig = new Rig();
+        assertEquals(0, rig.l.power, 0);
+        rig.sample(20, 1000);
+        assertTrue(rig.l.power > 0 && rig.l.power < .1);
+        assertFalse(rig.shooter.feed(true));
+        for (int t = 40; t <= 600; t += 20) rig.sample(t, 1000);
+        assertTrue(rig.shooter.feed(true));
+        assertEquals(.5, rig.l.power, 1e-9);
+        rig.voltage = 10;
+        rig.sample(620, 1000);
+        assertEquals(.6, rig.r.power, 1e-9);
+        rig.sample(640, 850);
+        assertTrue(rig.r.power > .6);
+        rig.assertFeed(false);
+        assertTrue(rig.shooter.gate.recovering);
+        for (int t = 660; t <= 860; t += 20) {
+            rig.sample(t, 1000);
+            assertEquals(t == 860, rig.shooter.feed(true));
+        }
+        assertEquals(0, rig.l.reads);
+        assertTrue(rig.r.reads > 0);
+        assertEquals(0, rig.l.position);
+        rig.shooter.stop();
+        rig.assertStopped();
+        assertFalse(rig.shooter.feed(true));
+    }
+
+    @Test
+    public void stalledStartupCannotReachFullPowerOrWindUp() {
+        Rig rig = new Rig();
+        for (int ms = 20; ms <= 500; ms += 20) {
+            rig.ms = ms;
+            rig.shooter.update();
+            assertTrue(rig.r.power <= .15 + 1e-9);
+            assertEquals(rig.r.power, rig.l.power, 0);
+            assertEquals(0, rig.controller.integralVolts, 0);
             assertFalse(rig.shooter.feed(true));
         }
+        rig.assertStopped();
+        assertFalse(rig.shooter.gate.fault.isEmpty());
     }
 
     @Test
-    public void hubTargetsAndExceptionalStop() {
-        Motor left = new Motor(), right = new Motor(), feed = new Motor();
-        SpeedGate gate = new SpeedGate(1000, 1234);
+    public void unconfiguredBuildPermitsOnlyUnloadedDiagnosticPower() {
+        Motor left = new Motor(), right = new Motor(), feeder = new Motor();
         ShooterSubsystem s =
                 new ShooterSubsystem(
-                        left.mock(), right.mock(), feed.feederMock(), gate, () -> ms, false);
-        s.trial();
-        assertEquals(1000, left.velocity, 0);
-        assertEquals(1234, right.velocity, 0);
-        s.feed(true);
-        assertEquals(0, feed.power, 0);
-        ms = left.position = right.position = 20;
-        s.update();
-        ms = left.position = right.position = 220;
-        s.update();
-        s.feed(true);
-        assertEquals(1, feed.power, 0);
-        feed.failStop = true;
-        try {
-            s.stop();
-            fail();
-        } catch (IllegalStateException expected) {
-        }
-        assertEquals(0, left.velocity, 0);
-        assertEquals(0, right.velocity, 0);
-        assertEquals(1, left.zeroTargets);
-        assertEquals(1, right.zeroTargets);
-        assertFalse(gate.permit(true));
-    }
-
-    @Test
-    public void disabledProfileAndMissingPidfCannotSpin() {
-        for (boolean disabled : new boolean[] {false, true}) {
-            Motor l = new Motor(), r = new Motor(), f = new Motor();
-            l.pidf = disabled;
-            ShooterSubsystem s =
-                    new ShooterSubsystem(
-                            l.mock(),
-                            r.mock(),
-                            f.feederMock(),
-                            new SpeedGate(1000, 1100),
-                            () -> ms,
-                            disabled);
-            s.trial();
-            assertFalse(s.gate.fault.isEmpty());
-            assertFalse(s.feed(true));
-            assertEquals(0, f.power + l.velocity + r.velocity, 0);
-        }
-    }
-
-    @Test
-    public void oneMotorFailsToStartBothAreZeroed() {
-        Motor l = new Motor(), r = new Motor(), f = new Motor();
-        r.failStart = true;
-        ShooterSubsystem s =
-                new ShooterSubsystem(
-                        l.mock(),
-                        r.mock(),
-                        f.feederMock(),
-                        new SpeedGate(1000, 1100),
-                        () -> ms,
-                        false);
-        assertThrows(IllegalStateException.class, s::trial);
-        assertEquals(0, l.velocity + r.velocity + f.power, 0);
+                        left.mock(),
+                        right.mock(),
+                        feeder.mock(),
+                        ShaftController.configured(),
+                        () -> 0,
+                        () -> 12,
+                        false,
+                        false,
+                        Double.NaN,
+                        Double.NaN);
+        s.begin(ShooterSubsystem.Run.LEFT_PULSE);
+        assertEquals(.15, left.power, 0);
+        assertEquals(0, right.power, 0);
+        assertFalse(s.feed(true));
+        s.stop();
+        s.begin(ShooterSubsystem.Run.BASELINE);
+        assertEquals(.95, left.power, 0);
+        assertEquals(.95, right.power, 0);
+        assertFalse(s.feed(true));
+        s.stop();
+        s.begin(ShooterSubsystem.Run.TRIAL);
         assertFalse(s.gate.fault.isEmpty());
+        assertEquals(0, left.power + right.power + feeder.power, 0);
     }
 
     @Test
-    public void liveFeederCutsOnDipAndDoesNotSurviveModeLoss() {
-        Motor l = new Motor(), r = new Motor(), f = new Motor();
-        ShooterSubsystem s =
-                new ShooterSubsystem(
-                        l.mock(),
-                        r.mock(),
-                        f.feederMock(),
-                        new SpeedGate(1000, 1100),
-                        () -> ms,
-                        false);
-        s.trial();
-        for (int t : new int[] {20, 220, 240, 260, 450, 470, 490}) {
-            ms = l.position = r.position = t;
-            r.velocity = t == 240 ? 900 : 1100;
-            if (t == 490) l.modeOk = false;
-            s.update();
-            if (t == 240 || t == 490) assertEquals(0, f.power, 0);
-            assertEquals(t == 220 || t == 470, s.feed(true));
+    public void rightSignalLossOrOverspeedImmediatelyCutsBothChannels() {
+        for (double speed : new double[] {0, -1, Double.NaN, Double.POSITIVE_INFINITY, 1151}) {
+            Rig rig = new Rig();
+            rig.ready();
+            rig.sample(620, speed);
+            rig.assertStopped();
+            assertFalse(rig.shooter.gate.fault.isEmpty());
+            rig.shooter.start();
+            assertFalse(rig.shooter.feed(true));
+            rig.assertStopped();
         }
-        assertFalse(s.gate.fault.isEmpty());
-        assertEquals(0, l.velocity + r.velocity + f.power, 0);
+    }
+
+    @Test
+    public void frozenPositionReversalOrStaleSampleStopsLiveFeeder() {
+        for (int kind = 0; kind < 3; kind++) {
+            Rig rig = new Rig();
+            rig.ready();
+            if (kind == 2) {
+                rig.ms = 750;
+                assertFalse(rig.shooter.feed(true));
+            } else {
+                rig.ms = 620;
+                rig.r.position = 600 - kind;
+                rig.shooter.update();
+            }
+            rig.assertStopped();
+            assertFalse(rig.shooter.gate.fault.isEmpty());
+        }
+    }
+
+    @Test
+    public void everyChannelMustRemainEnabledInPowerMode() {
+        for (int i = 0; i < 3; i++) {
+            for (boolean disable : new boolean[] {true, false}) {
+                Rig rig = new Rig();
+                rig.ready();
+                Motor channel = new Motor[] {rig.l, rig.r, rig.f}[i];
+                if (disable) channel.enabled = false;
+                else channel.mode = RUN_USING_ENCODER;
+                rig.sample(620, 1000);
+                rig.assertStopped();
+                assertFalse(rig.shooter.feed(true));
+                assertFalse(rig.shooter.gate.fault.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void feedRechecksMotorStateEvenBetweenUpdates() {
+        Rig rig = new Rig();
+        rig.ready();
+        rig.l.enabled = false;
+        assertFalse(rig.shooter.feed(true));
+        rig.assertStopped();
+    }
+
+    @Test
+    public void noUnvalidatedOrTestProfileFallback() {
+        assertFalse(ShooterSubsystem.approved());
+        assertFalse(ShaftController.configured().valid(false));
+        for (boolean disabled : new boolean[] {true, false}) {
+            Rig rig = new Rig(disabled, disabled, Double.NaN, Double.NaN);
+            rig.shooter.start();
+            rig.sample(20, 1000);
+            assertFalse(rig.shooter.feed(true));
+            rig.assertStopped();
+        }
+    }
+
+    @Test
+    public void voltageMustBePlausibleAtStartAndDuringControl() {
+        for (double v : new double[] {Double.NaN, 0, 7.99, 15.01, Double.POSITIVE_INFINITY}) {
+            Rig rig = new Rig();
+            rig.ready();
+            rig.voltage = v;
+            rig.sample(620, 1000);
+            rig.assertStopped();
+            assertFalse(rig.shooter.gate.fault.isEmpty());
+            Rig atStart = new Rig(false, true, Double.NaN, Double.NaN);
+            atStart.voltage = v;
+            atStart.shooter.start();
+            atStart.assertStopped();
+            assertFalse(atStart.shooter.gate.fault.isEmpty());
+        }
+    }
+
+    @Test
+    public void optionalCurrentLimitsFailClosedWhenEnabled() {
+        Rig optional = new Rig();
+        optional.l.supportsCurrent = false;
+        optional.ready();
+        assertTrue(Double.isNaN(optional.shooter.leftAmps));
+        for (int channel = 0; channel < 2; channel++) {
+            for (boolean missing : new boolean[] {true, false}) {
+                Rig rig = new Rig(false, true, 2, 3);
+                rig.shooter.start();
+                rig.ready();
+                Motor motor = channel == 0 ? rig.l : rig.r;
+                if (missing) motor.supportsCurrent = false;
+                else motor.amps = 4;
+                rig.sample(620, 1000);
+                rig.assertStopped();
+                assertFalse(rig.shooter.gate.fault.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void partialPowerWriteStillZerosThePairAndLatchesFault() {
+        Rig rig = new Rig();
+        rig.r.failWrite = true;
+        assertThrows(IllegalStateException.class, () -> rig.sample(20, 100));
+        rig.assertStopped();
+        assertFalse(rig.shooter.gate.fault.isEmpty());
+    }
+
+    @Test
+    public void exceptionalFeederStopStillZerosBothShaftMotors() {
+        Rig rig = new Rig();
+        rig.ready();
+        rig.f.failStop = true;
+        assertThrows(IllegalStateException.class, rig.shooter::stop);
+        assertEquals(0, rig.l.power, 0);
+        assertEquals(0, rig.r.power, 0);
+        assertFalse(rig.shooter.gate.ready);
     }
 }

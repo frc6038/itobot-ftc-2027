@@ -2,104 +2,80 @@ package org.firstinspires.ftc.teamcode.mechanisms.shooter;
 
 import static org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.*;
 
-/** Millisecond monotonic clock. Native hub controllers own the regulation loops. */
+/** Right encoder only. Shaft motion cannot establish individual motor health. */
 public final class SpeedGate {
-    public final double leftTarget, rightTarget;
-    public double left, right;
+    final double target;
+    double speed, peak;
     public boolean ready, responsive, recovering;
     public String fault = "";
-    public long readyMs, recoveryMs;
-    public double peakL, peakR;
-    private long started;
-    private long stable = -1, off, leftMoved, rightMoved, last;
-    private int lp, rp;
-    private boolean active, reached;
+    long readyMs, recoveryMs;
+    private long started, stable, off, last;
+    private int position;
+    private boolean active, regulated, reached;
 
-    public SpeedGate(double l, double r) {
-        leftTarget = l;
-        rightTarget = r;
+    SpeedGate(double target) {
+        this.target = target;
     }
 
-    // Ratios are input revolutions per output revolution. Use unity for a direct stage.
-    public static double ticksPerSecond(
-            double flywheelRpm, double countsPerMotorRev, double gearbox, double outputToFlywheel) {
-        if (!positive(countsPerMotorRev)
-                || !positive(gearbox)
-                || !positive(outputToFlywheel)
-                || !positive(flywheelRpm)) throw new IllegalArgumentException();
-        return flywheelRpm * outputToFlywheel * gearbox * countsPerMotorRev / 60;
-    }
-
-    public static double flywheelRpm(double ticksPerSec, double ticksPerFlywheelRev) {
-        return positive(ticksPerFlywheelRev) && Double.isFinite(ticksPerSec)
-                ? 60 * ticksPerSec / ticksPerFlywheelRev
+    static double flywheelRpm(double ticksPerSec, double countsPerRev) {
+        return countsPerRev > 0 && Double.isFinite(countsPerRev) && Double.isFinite(ticksPerSec)
+                ? 60 * ticksPerSec / countsPerRev
                 : Double.NaN;
     }
 
-    public static boolean validTarget(double tps) {
+    static boolean validTarget(double tps) {
         return tps >= 1 && tps <= 32767;
     }
 
-    private static boolean positive(double x) {
-        return Double.isFinite(x) && x > 0;
-    }
-
-    public void start(long ms, int l, int r) {
-        if (!validTarget(leftTarget) || !validTarget(rightTarget)) {
-            fail("Unconfigured or invalid ticks/s");
+    void start(long ms, int ticks, boolean regulated) {
+        stop();
+        if (!fault.isEmpty()) return;
+        if (regulated && !validTarget(target)) {
+            fail("Invalid shaft target");
             return;
         }
-        if (!fault.isEmpty()) return;
+        this.regulated = regulated;
         readyMs = recoveryMs = 0;
-        peakL = peakR = 0;
-        ready = false;
-        started = last = leftMoved = rightMoved = off = ms;
-        lp = l;
-        rp = r;
+        peak = speed = 0;
+        started = last = off = ms;
+        position = ticks;
         active = true;
         reached = false;
         stable = -1;
     }
 
-    public void sample(long ms, double l, double r, int posL, int posR) {
+    void sample(long ms, double tps, int ticks) {
         if (!active) return;
-        left = l;
-        right = r;
-        if (ms < last || ms - last >= RESPONSE_MS) {
-            fail("Feedback gap");
+        if (ms <= last || !fresh(ms)) {
+            fail("Feedback gap/clock");
             return;
         }
         last = ms;
-        if (!Double.isFinite(l) || !Double.isFinite(r) || l < 0 || r < 0) {
-            fail("Invalid/reversed encoder");
+        speed = tps;
+        int delta = ticks - position; // Signed counter rollover.
+        position = ticks;
+        if (!Double.isFinite(tps) || tps < 0 || delta < 0) {
+            fail("Invalid/reversed right encoder");
             return;
         }
-        peakL = Math.max(l, peakL);
-        peakR = Math.max(r, peakR);
-        if (ms - leftMoved >= RESPONSE_MS || ms - rightMoved >= RESPONSE_MS) {
-            fail("No encoder response");
+        peak = Math.max(peak, tps);
+        if (regulated && tps > 1.15 * target) {
+            fail("Shaft overspeed");
             return;
         }
-        boolean movedL = posL != lp, movedR = posR != rp;
-        if (posL - lp < 0 || posR - rp < 0) {
-            fail("Encoder position reversed");
+        // First motion must be observed before the deadline, even across a delayed loop.
+        if (!responsive && ms - started >= RESPONSE_MS) {
+            fail("Right encoder startup timeout");
             return;
         }
-        if (l > 1.15 * leftTarget || r > 1.15 * rightTarget) {
-            fail("Overspeed");
+        if (delta == 0 || tps == 0) {
+            if (responsive) fail("Right encoder lost/stalled");
             return;
         }
-        if (posL != lp) {
-            lp = posL;
-            leftMoved = ms;
-        }
-        if (posR != rp) {
-            rp = posR;
-            rightMoved = ms;
-        }
-        responsive = l > 0 && r > 0 && movedL && movedR;
-        double error = Math.max(Math.abs(l / leftTarget - 1), Math.abs(r / rightTarget - 1));
-        if (!responsive || error > (ready ? RECOVERY : TOLERANCE)) {
+        responsive = true;
+        if (!regulated) return;
+        double error = Math.abs(tps - target);
+        if (error > target * (ready ? RECOVERY : TOLERANCE)) {
             if (ready) off = ms;
             ready = false;
             stable = -1;
@@ -113,23 +89,23 @@ public final class SpeedGate {
             }
         }
         recovering = reached && !ready;
-        if (!ready && ms - off >= TRACKING_MS) fail("Tracking timeout: check voltage/load/target");
+        if (!ready && ms - off >= TRACKING_MS) fail("Tracking timeout: voltage/load/target");
     }
 
-    boolean feedbackFresh(long ms) {
-        return ms >= last && ms - last < RESPONSE_MS;
+    boolean fresh(long ms) {
+        return active && ms >= last && ms - last < MAX_SAMPLE_GAP_MS;
     }
 
-    public boolean permit(boolean request) {
-        return request && active && ready && fault.isEmpty();
+    boolean permit(boolean request, long ms) {
+        return request && regulated && fresh(ms) && responsive && ready && fault.isEmpty();
     }
 
-    public void fail(String reason) {
+    void fail(String reason) {
         if (fault.isEmpty()) fault = reason;
         stop();
     }
 
-    public void stop() {
+    void stop() {
         active = ready = responsive = recovering = false;
     }
 }

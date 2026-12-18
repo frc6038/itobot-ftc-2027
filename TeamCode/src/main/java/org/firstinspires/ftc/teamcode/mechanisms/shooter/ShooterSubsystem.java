@@ -1,242 +1,352 @@
 package org.firstinspires.ftc.teamcode.mechanisms.shooter;
 
-import static com.qualcomm.robotcore.hardware.DcMotor.RunMode.*;
+import static com.qualcomm.robotcore.hardware.DcMotor.RunMode.RUN_WITHOUT_ENCODER;
+import static com.qualcomm.robotcore.hardware.DcMotor.ZeroPowerBehavior.*;
 
 import static org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.*;
 
 import com.qualcomm.robotcore.hardware.*;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 
-/** Single owner of Expansion Hub ports 1..3. */
+import java.util.function.DoubleSupplier;
+import java.util.function.LongSupplier;
+
+/** Single owner of the two shaft motors and feeder. Only competition can request feed. */
 public final class ShooterSubsystem {
-    final DcMotorEx left, right;
-    private final DcMotorEx feeder;
-    private final HardwareMap map;
-    private final boolean disabled;
-    private final java.util.function.LongSupplier clock;
+    enum Run {
+        OFF,
+        LEFT_PULSE,
+        RIGHT_PULSE,
+        BASELINE,
+        TRIAL,
+        COMPETITION;
+
+        boolean controlled() {
+            return this == TRIAL || this == COMPETITION;
+        }
+
+        boolean pulse() {
+            return this == LEFT_PULSE || this == RIGHT_PULSE;
+        }
+    }
+
+    private final DcMotorEx left, right, feeder;
+    private final LongSupplier clock;
+    private final DoubleSupplier voltage;
+    private final boolean disabled, validated;
+    private final double leftMax, rightMax;
+    private final ShaftController controller;
     public final SpeedGate gate;
-    private boolean running, requested, feeding;
-    private long lastSample, lastVoltage;
-    private double battery;
-    private String pid = "";
-
-    private boolean readController() {
-        PIDFCoefficients l = left.getPIDFCoefficients(RUN_USING_ENCODER);
-        PIDFCoefficients r = right.getPIDFCoefficients(RUN_USING_ENCODER);
-        pid = l + " / " + r;
-        return usable(l) && usable(r);
-    }
-
-    static boolean usable(PIDFCoefficients p) {
-        return p != null
-                && p.algorithm == MotorControlAlgorithm.PIDF
-                && Double.isFinite(p.p + p.i + p.d + p.f)
-                && p.p >= 0
-                && p.i >= 0
-                && p.d >= 0
-                && p.f >= 0
-                && (p.p > 0 || p.i > 0);
-    }
+    private Run run = Run.OFF;
+    private DcMotorEx coasting;
+    private long lastSample, lastCurrent;
+    private boolean feeding, requested;
+    double battery = Double.NaN, leftAmps = Double.NaN, rightAmps = Double.NaN;
+    int ticks;
 
     public ShooterSubsystem(HardwareMap map, boolean disabled) {
-        this.map = map;
-        this.clock = () -> System.nanoTime() / 1000000;
-        this.disabled = disabled;
-        gate = new SpeedGate(LEFT_TPS, RIGHT_TPS);
-        feeder = motor(FEEDER_NAME, FEEDER_DIRECTION, disabled);
-        left = motor(LEFT_NAME, LEFT_DIRECTION, disabled);
-        right = motor(RIGHT_NAME, RIGHT_DIRECTION, disabled);
-        if (!disabled) {
-            if (left == right || left == feeder || right == feeder)
-                throw new IllegalArgumentException("Duplicate shooter ports");
-            configure(left, LEFT_PIDF);
-            configure(right, RIGHT_PIDF);
-            readController();
-        }
+        this(
+                motor(map, LEFT_NAME, LEFT_DIRECTION, disabled),
+                motor(map, RIGHT_NAME, RIGHT_DIRECTION, disabled),
+                motor(map, FEEDER_NAME, FEEDER_DIRECTION, disabled),
+                ShaftController.configured(),
+                () -> System.nanoTime() / 1000000,
+                () -> voltage(map),
+                disabled,
+                VALIDATED,
+                LEFT_MAX_AMPS,
+                RIGHT_MAX_AMPS);
     }
 
     ShooterSubsystem(
             DcMotorEx left,
             DcMotorEx right,
             DcMotorEx feeder,
-            SpeedGate gate,
-            java.util.function.LongSupplier clock,
-            boolean disabled) {
-        this.clock = clock;
+            ShaftController controller,
+            LongSupplier clock,
+            DoubleSupplier voltage,
+            boolean disabled,
+            boolean validated,
+            double leftMax,
+            double rightMax) {
         this.left = left;
         this.right = right;
         this.feeder = feeder;
-        this.gate = gate;
-        this.map = null;
+        this.controller = controller;
+        gate = new SpeedGate(controller.target);
+        this.clock = clock;
+        this.voltage = voltage;
         this.disabled = disabled;
+        this.validated = validated;
+        this.leftMax = leftMax;
+        this.rightMax = rightMax;
+        if (!disabled && (left == right || left == feeder || right == feeder))
+            throw new IllegalArgumentException("Duplicate shooter ports");
     }
 
-    private DcMotorEx motor(String name, DcMotor.Direction dir, boolean optional) {
+    private static DcMotorEx motor(
+            HardwareMap map, String name, DcMotor.Direction dir, boolean optional) {
         DcMotorEx m = optional ? map.tryGet(DcMotorEx.class, name) : map.get(DcMotorEx.class, name);
         if (m != null) {
             m.setPower(0);
             m.setDirection(dir);
             m.setMode(RUN_WITHOUT_ENCODER);
-            m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+            m.setZeroPowerBehavior(BRAKE);
         }
         return m;
     }
 
-    private static void configure(DcMotorEx m, double[] gains) {
-        m.setMode(RUN_USING_ENCODER);
-        if (gains != null) {
-            if (gains.length != 4) throw new IllegalArgumentException("P I D F");
-            for (double k : gains)
-                if (!Double.isFinite(k) || k < 0) throw new IllegalArgumentException("PIDF");
-            m.setVelocityPIDFCoefficients(gains[0], gains[1], gains[2], gains[3]);
-        }
+    private static boolean validLimit(double amps) {
+        return Double.isNaN(amps) || (Double.isFinite(amps) && amps > 0);
     }
 
     public static boolean approved() {
-        return VALIDATED && SpeedGate.validTarget(LEFT_TPS) && SpeedGate.validTarget(RIGHT_TPS);
+        return VALIDATED
+                && ShaftController.configured().valid(true)
+                && validLimit(LEFT_MAX_AMPS)
+                && validLimit(RIGHT_MAX_AMPS);
     }
 
     public void start() {
-        if (approved()) trial();
-        else gate.fail("Targets not validated");
+        begin(Run.COMPETITION);
     }
 
-    private boolean velocityMode() {
-        return left.getMode() == RUN_USING_ENCODER && right.getMode() == RUN_USING_ENCODER;
-    }
-
-    void trial() {
-        if (disabled) {
-            gate.fail("Disabled profile");
-            return;
-        }
+    // Only ShooterTuning uses the non-competition runs. It cannot set arbitrary powers.
+    void begin(Run next) {
         try {
-            if (!readController()) {
-                gate.fail("Check native velocity PIDF readback");
-                stop();
+            stop();
+            if (!gate.fault.isEmpty()) return;
+            if (disabled
+                    || next == Run.OFF
+                    || !validLimit(leftMax)
+                    || !validLimit(rightMax)
+                    || next == Run.COMPETITION && !validated
+                    || next.controlled() && !controller.valid(next == Run.COMPETITION)) {
+                trip("Disabled or uncalibrated shaft control");
                 return;
             }
-            if (!velocityMode()) {
-                gate.fail("Expected RUN_USING_ENCODER");
-                stop();
+            run = next;
+            if (!readHardware(true)) return;
+            double speed = right.getVelocity();
+            ticks = right.getCurrentPosition();
+            if (!Double.isFinite(speed)
+                    || speed < 0
+                    || next.controlled() && speed > 1.15 * controller.target
+                    || next != Run.COMPETITION && speed != 0) {
+                trip("Unsafe starting shaft speed");
                 return;
             }
-            gate.start(clock.getAsLong(), left.getCurrentPosition(), right.getCurrentPosition());
+            if (run.pulse()) {
+                coasting = run == Run.LEFT_PULSE ? right : left;
+                coasting.setZeroPowerBehavior(FLOAT);
+                if (coasting.getZeroPowerBehavior() != FLOAT) {
+                    trip("Idle motor cannot coast");
+                    return;
+                }
+            }
+            lastSample = clock.getAsLong();
+            gate.start(lastSample, ticks, run.controlled());
             if (!gate.fault.isEmpty()) {
                 stop();
                 return;
             }
-            running = true;
-            lastSample = 0;
-            left.setVelocity(gate.leftTarget);
-            right.setVelocity(gate.rightTarget);
+            if (run == Run.LEFT_PULSE) left.setPower(PULSE_POWER);
+            if (run == Run.RIGHT_PULSE) right.setPower(PULSE_POWER);
+            if (run == Run.BASELINE) setSharedPower(BASELINE_POWER);
+            // Regulated runs start at zero and ramp on the first fresh update.
         } catch (RuntimeException e) {
-            gate.fail("Shooter I/O: " + e);
-            stop();
+            trip("Shooter startup I/O: " + e);
             throw e;
         }
     }
 
+    private static boolean channelOk(DcMotorEx m) {
+        return m != null && m.isMotorEnabled() && m.getMode() == RUN_WITHOUT_ENCODER;
+    }
+
+    private boolean channelsOk() {
+        return channelOk(left) && channelOk(right) && channelOk(feeder);
+    }
+
+    private static double current(DcMotorEx motor) {
+        try {
+            double value = motor.getCurrent(CurrentUnit.AMPS);
+            return Double.isFinite(value) && value >= 0 ? value : Double.NaN;
+        } catch (UnsupportedOperationException unsupported) {
+            return Double.NaN;
+        }
+    }
+
+    private static boolean exceeds(double value, double limit) {
+        return !Double.isNaN(limit) && !(value <= limit);
+    }
+
+    private boolean readHardware(boolean initial) {
+        if (!channelsOk()) {
+            trip("Motor or feeder disabled / wrong mode");
+            return false;
+        }
+        battery = voltage.getAsDouble();
+        if (!ShaftController.validVoltage(battery)) {
+            trip("Invalid battery voltage");
+            return false;
+        }
+        long now = clock.getAsLong();
+        if (initial
+                || run != Run.COMPETITION
+                || !Double.isNaN(leftMax)
+                || !Double.isNaN(rightMax)
+                || now - lastCurrent >= 200) {
+            lastCurrent = now;
+            leftAmps = current(left);
+            rightAmps = current(right);
+            if (exceeds(leftAmps, leftMax) || exceeds(rightAmps, rightMax)) {
+                trip("Motor current unavailable or above limit");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void setSharedPower(double power) {
+        left.setPower(power);
+        right.setPower(power);
+    }
+
     public void update() {
-        if (!running) return;
+        if (run == Run.OFF) return;
         try {
             long now = clock.getAsLong();
-            if (lastSample != 0 && now - lastSample < 15) return;
-            lastSample = now;
-            if (!velocityMode()) gate.fail("Velocity mode lost");
-            else if (!left.isMotorEnabled() || !right.isMotorEnabled()) gate.fail("Motor disabled");
-            else if (!feeder.isMotorEnabled() || feeder.getMode() != RUN_WITHOUT_ENCODER)
-                gate.fail("Feeder disabled or mode lost");
-            else {
-                double l = left.getVelocity(), r = right.getVelocity();
-                int lp = left.getCurrentPosition(), rp = right.getCurrentPosition();
-                gate.sample(clock.getAsLong(), l, r, lp, rp);
+            if (!gate.fresh(now)) {
+                trip("Feedback gap/clock");
+                return;
             }
-            if (!gate.fault.isEmpty()) stop();
-            else if (!gate.ready) feed(false);
+            if (now - lastSample < 15 || !readHardware(false)) return;
+            double speed = right.getVelocity();
+            ticks = right.getCurrentPosition();
+            now = clock.getAsLong();
+            gate.sample(now, speed, ticks);
+            if (!gate.fault.isEmpty()) {
+                stop();
+                return;
+            }
+            if (!gate.ready && feeding) feed(false);
+            if (run.controlled()) {
+                setSharedPower(controller.step(now - lastSample, speed, battery, gate.responsive));
+            }
+            lastSample = now;
         } catch (RuntimeException e) {
-            gate.fail("Shooter I/O: " + e);
-            stop();
+            trip("Shooter update: " + e);
             throw e;
         }
     }
 
     public boolean feed(boolean request) {
-        requested = request;
-        feeding =
-                !disabled
-                        && running
-                        && gate.permit(request)
-                        && gate.feedbackFresh(clock.getAsLong());
-        if (feeder != null) feeder.setPower(feeding ? 1 : 0);
-        return feeding;
+        try {
+            requested = request;
+            if (request
+                    && run == Run.COMPETITION
+                    && (!channelsOk() || !gate.fresh(clock.getAsLong()))) {
+                trip("Feed hardware or feedback lost");
+                return false;
+            }
+            feeding = run == Run.COMPETITION && gate.permit(request, clock.getAsLong());
+            if (feeder != null) feeder.setPower(feeding ? 1 : 0);
+            return feeding;
+        } catch (RuntimeException e) {
+            trip("Feeder I/O: " + e);
+            throw e;
+        }
+    }
+
+    // The torque test must start from rest. This never reads the left encoder.
+    double rightSpeed() {
+        return right.getVelocity();
+    }
+
+    int rightPosition() {
+        return right.getCurrentPosition();
+    }
+
+    long now() {
+        return clock.getAsLong();
+    }
+
+    long lastSampleMs() {
+        return lastSample;
     }
 
     public void show(Telemetry t) {
-        t.addData("L/R target ticks/s", "%.1f / %.1f", LEFT_TPS, RIGHT_TPS);
-        t.addData("Actual ticks/s", "%.1f / %.1f", gate.left, gate.right);
-        t.addData("Error ticks/s", "%.1f / %.1f", LEFT_TPS - gate.left, RIGHT_TPS - gate.right);
         t.addData(
-                "Responsive / ready / recovering",
+                "Last shaft / target / error ticks/s",
+                "%.1f / %.1f / %.1f",
+                gate.speed,
+                gate.target,
+                gate.target - gate.speed);
+        t.addData(
+                "Right ticks / RPM (NaN if unknown)",
+                "%d / %.1f",
+                ticks,
+                SpeedGate.flywheelRpm(gate.speed, RIGHT_TICKS_PER_FLYWHEEL_REV));
+        t.addData(
+                "Shared command / FF / PI",
+                "%.4f / %.4f / %.4f",
+                run == Run.BASELINE ? BASELINE_POWER : controller.power,
+                controller.feedforward,
+                controller.correction);
+        t.addData("V / left A / right A", "%.2f / %.2f / %.2f", battery, leftAmps, rightAmps);
+        t.addData(
+                "Responsive / at speed / recovering",
                 "%b / %b / %b",
                 gate.responsive,
                 gate.ready,
                 gate.recovering);
-        t.addData("Feed request / permitted", "%b / %b", requested, feeding);
-        t.addData("Velocity fault", gate.fault);
-
         t.addData(
-                "Peak ticks/s L/R / ready / recovery ms",
-                "%.1f %.1f / %d / %d",
-                gate.peakL,
-                gate.peakR,
+                "Peak ticks/s / ready / recovery ms",
+                "%.1f / %d / %d",
+                gate.peak,
                 gate.readyMs,
                 gate.recoveryMs);
-        showController(t);
-    }
-
-    void showController(Telemetry t) {
-        t.addData("PIDF L/R", pid);
-        long now = System.nanoTime();
-        if (lastVoltage == 0 || now - lastVoltage > 250000000L) {
-            battery = voltage(map);
-            lastVoltage = now;
-        }
-        t.addData("Battery V", battery);
+        t.addData("Feed request / permitted", "%b / %b", requested, feeding);
+        t.addData("Shaft fault", gate.fault);
     }
 
     public static double voltage(HardwareMap map) {
-        double v = Double.POSITIVE_INFINITY;
-        for (VoltageSensor s : map.voltageSensor) {
-            double x = s.getVoltage();
-            if (x > 0) v = Math.min(x, v);
+        double min = Double.POSITIVE_INFINITY;
+        for (VoltageSensor sensor : map.voltageSensor) {
+            double v = sensor.getVoltage();
+            if (!ShaftController.validVoltage(v)) return Double.NaN;
+            min = Math.min(min, v);
         }
-        return Double.isFinite(v) ? v : Double.NaN;
+        return Double.isFinite(min) ? min : Double.NaN;
     }
 
-    // Lynx caches setPower separately from raw setVelocity. Explicitly cancel a live
-    // velocity target even on a same-loop STOP. Never switch a disabled motor into velocity mode.
-    private static void zero(DcMotorEx motor, boolean velocityActive) {
-        if (motor == null) return;
-        try {
-            if (velocityActive) motor.setVelocity(0);
-        } finally {
-            motor.setPower(0);
-        }
+    private void trip(String why) {
+        gate.fail(why);
+        stop();
     }
 
     public void stop() {
-        boolean velocityActive = running;
-        running = false;
+        run = Run.OFF;
+        requested = feeding = false;
         gate.stop();
+        controller.reset();
         try {
-            feed(false);
+            if (feeder != null) feeder.setPower(0);
         } finally {
             try {
-                zero(left, velocityActive);
+                if (left != null) left.setPower(0);
             } finally {
-                zero(right, velocityActive);
+                try {
+                    if (right != null) right.setPower(0);
+                } finally {
+                    if (coasting != null) {
+                        coasting.setZeroPowerBehavior(BRAKE);
+                        coasting = null;
+                    }
+                }
             }
         }
     }

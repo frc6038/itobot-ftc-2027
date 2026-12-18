@@ -16,7 +16,7 @@
 - Initial gain 2.5/radian, minimum turn 0.22, maximum turn 0.60, tolerance 2.5 degrees. Adjust
   `RobotConfig.Vision` after checking bearing sign and camera/shooter alignment on the robot.
   TeleOp retains its provisional zero offset. Autonomous requires a separate measured offset.
-- Main RT alone requests manual feed with both calibrated shooter speeds ready and no hardware fault. Camera and alliance selection are optional in manual mode.
+- Main RT alone requests manual feed with the calibrated shared shaft at speed, a responsive right encoder and no hardware fault. Camera and alliance selection are optional in manual mode.
 - LB alone only steers. LB + RT additionally requires approved vision settings, a fresh stable CELL in range, neutral drive, still wheels and settled yaw. Turning with the stick blocks assisted feed while LB is held. Release RT first to stop feeding. Releasing LB first selects manual feed if RT remains held.
 
 References: [FIRST AprilTag cluster targeting](https://ftc-docs.firstinspires.org/en/latest/tech_tips/tech-tips/tech-tip-apriltag-clusters/tech-tip-apriltag-clusters.html),
@@ -98,7 +98,7 @@ the linkages installed under competition load. Main TeleOp requires
 Clear travel verification and recheck after changing the linkage, load,
 directions or endpoints. Disconnected bench mode enables only the Test TeleOp
 lift among the two driving profiles. Shooter and feeder stay disabled in Test
-TeleOp. Main starts validated velocity targets at START. Both feed modes require RT and both speeds. LB + RT also requires target lock.
+TeleOp. Main starts the validated shaft controller at START. Both feed modes require RT and a settled shaft speed. LB + RT also requires target lock.
 
 ### Unloaded calibration
 
@@ -140,7 +140,7 @@ mechanism without verifying its clearance, travel and load retention.
 
 ## Competition acceptance
 
-**ITOBOT-COMPETITION-004 — Fiziksel kabul sırası.** Başlangıçta yalnız bağlı liftin mevcut hareket onayı korunur. Atıcı hedefleri, atış menzili, enkoder dönüşümleri, rota ve süreler ölçülmemiştir. Her satıra tarih, operatör, commit, robot revizyonu, Hub firmware, batarya, ölçüm, gözlenen sapma ve karar yazın. Değişen donanım ve ayarların onaylarını geri alın. Alanı boşaltın, ilk denemelerde robotu sabitleyin, yüklü denemelerde güvenli bir atış alanı kullanın. Her adımda STOP deneyin. Kablo veya mekanizma müdahalesinden önce enerjiyi kesin.
+**ITOBOT-COMPETITION-005 — Fiziksel kabul sırası.** Başlangıçta yalnız bağlı liftin mevcut hareket onayı korunur. Ortak mil hız hedefi ve kontrol katsayıları, atış menzili, enkoder dönüşümleri, rota ve süreler ölçülmemiştir. Her satıra tarih, operatör, commit, robot revizyonu, Hub firmware, batarya, ölçüm, gözlenen sapma ve karar yazın. Değişen donanım ve ayarların onaylarını geri alın. Alanı boşaltın, ilk denemelerde robotu sabitleyin, yüklü denemelerde güvenli bir atış alanı kullanın. Her adımda STOP deneyin. Kablo veya mekanizma müdahalesinden önce enerjiyi kesin.
 
 ### 1. Kablolama ve mevcut işlevler
 
@@ -166,18 +166,46 @@ mechanism without verifying its clearance, travel and load retention.
 - [ ] Değerleri `auto/Calibration.java` içine girip yeniden derleyin. İleri-geri, yan dönüş, kare, çapraz ve yerinde dönüşte bağımsız ölçümle kontrol edin. Teşhiste ilk yön 90°. +X sağ, +Y RED başlangıç duvarından ileri, yaw +X ekseninden saat yönünün tersine radyan. Köprü Pedro'ya inç ve inç/s verir. Yer kayması enkoderle tek başına tespit edilemez.
 - [ ] İsteğe bağlı ön sensörler için ayrı engel deneyi yapın. Ancak gerçek eşikler kaydedilince `Safety.FRONT_TOF_VERIFIED` açılabilir. TeleOp'ta en yakın geçerli okuma ileri bileşeni sınırlar. İki okuma da geçersizse uyarı verir ve sürücünün komutunu korur. Otonom ileri harekette sınırlama veya iki okumanın kaybı görevi durdurur. Arka ve yan koruma yoktur.
 
-### 3. Atıcı referansı ve sürdürülebilir hedef
+<a id="shared-shaft"></a>
 
-- [ ] Mekanizmayı boşaltın. Tam şarjlı paketle **ITOBOT: Shooter RPM Tuning** başlatın. Intake ve feeder kapalı kalır. START sonrasında iki tampon ve tüm seçim tuşlarını bırakın. LB+RB+X ile sol motoru %15 güçte 500 ms deneyin. İkisi de durunca tümünü bırakıp LB+RB+X ile sağ motoru deneyin. Dönüş yönünü gözle kontrol edin. Aktif kanalda pozitif hız ve artan pozisyon, boşta kalan kanalda sıfır hareket beklenir. Çapraz bağlantıyı düzeltmeden devam etmeyin.
-- [ ] LB+RB+A basılıyken mevcut 0,95 güçle açık çevrim referansı alın. Başlangıç, minimum ve çalışma voltajlarını, motor tipi, yön, PIDF, iki ayrı ortalama, tepe ve tepe-tepe farkını kaydedin. 1,5 s hızlanma sonrasında en az 1,5 s ve 10 örneklik pencere gerekir. İki kanalda da tepe-tepe farkı minimum hızın %6'sını geçmemeli. Farklı dolu paketlerde tekrarlayın. B, tuş bırakma, çelişkili seçim veya 10 s sona erdirir. Arıza kilitlenirse sorunu giderip yeniden INIT yapın.
-- [ ] Birim tick/s. C motor devri başına sayım, G motor devri / çıkış devri, R çıkış devri / atış tekeri devri olsun. Etkin sayım N = C × G × R. Sayım zaten redüktör çıkışına aitse G'yi tekrar çarpmayın. RPM = 60 × tick/s / N. Ters dönüşüm tick/s = RPM × N / 60. Sol ve sağ için doğrulanmış N varsa `LEFT_TICKS_PER_FLYWHEEL_REV` ve `RIGHT_TICKS_PER_FLYWHEEL_REV` alanlarını girin. Aksi halde RPM ekranındaki NaN beklenir.
-- [ ] `Shooter.VALIDATED=false` kalırken ölçülen adayları `LEFT_TPS` ve `RIGHT_TPS` olarak girin. Yeniden derleyin, iki X testinden sonra LB+RB+Y deneyin. REV Hub iki ayrı RUN_USING_ENCODER döngüsünü sürdürür. SDK tek argümanlı setVelocity komutunu tam tick/s değerine yuvarlar. Varsayılan PIDF dizileri null. Okunan denetleyici yerel PIDF değilse veya geri besleme katsayıları geçersizse denemeyi reddedin. Gerekirse yalnız ölçümlere dayalı katsayıları tek motor ve tek katsayı değiştirerek sınayın.
-- [ ] Dolu ve düşük çalışma şarjında sürekli hız hatası, yükselme süresi, tepe aşımı ve voltaj düşümünü karşılaştırın. Yükte de tutulan iki hedef seçin. Voltaj düşünce azami tork ve hız düşebilir. Doyumda PIDF sabit RPM sağlayamaz. Nominal kabul her iki motorda 200 ms boyunca ±%3, hazır durumdan çıkış ±%5 dışında, geri dönüşte yeniden 200 ms. 500 ms geri bildirim kaybı, ters hareket, %15 üzeri aşım, 4 s izleme hatası veya hız modu kaybı arızayı kilitler. STOP iki hız hedefini ve güçleri sıfırlar.
+### 3. Tek sağ enkoderle ortak mil kalibrasyonu
+
+İki motor aynı mile bağlıdır. Expansion Hub motor 1 `shooterLeft` FORWARD, motor 2 `shooterRight` REVERSE, motor 3 `feeder` REVERSE. Sağ motor enkoderi sağ motorun enkoder girişinde kalır. Sol enkoderden konum veya hız okunmaz. İki atıcı motoru `DcMotorEx` ve `RUN_WITHOUT_ENCODER` kullanır. Aynı normalize güç komutu iki motora gider. SDK yönü bir kez uygular.
+
+**ITOBOT: Shooter RPM Tuning** yalnızca boş mekanizma içindir. Robotu sabitleyin, atış hattını boşaltın ve hareketli parçalardan uzak durun. Başlamadan motorların ve milin referans hız denemesine mekanik olarak uygunluğunu kontrol edin. Intake ve feeder bu modda kapalıdır. B, gerekli tuşlardan birini bırakmak veya çelişen seçim durdurur. Her seçimden önce LB, RB, X, A, Y, B tuşlarını bırakın. Sağ enkoder en az 200 ms boyunca sıfır hız ve değişmeyen pozisyon bildirdiğinde `rest armed` açılır. Sonra iki tamponu tutup bir seçim tuşuna basılı tutun.
+
+| Sıra | Gamepad 1 | Beklenen sonuç |
+|---|---|---|
+| 1 | LB + RB + X | Sol motor %15, sağ motor sıfır güçte FLOAT. En çok 500 ms içinde sağ enkoder pozitif hız ve artan sayım göstermeli. |
+| 2 | Tümünü bırakıp duruş sonrası LB + RB + X | Sağ motor %15, sol motor sıfır güçte FLOAT. Aynı yönde pozitif sağ enkoder hareketi gerekli. |
+| 3 | Tümünü bırakıp duruş sonrası LB + RB + A | Tam şarjlı paketle iki motora aynı 0,95 komut. En çok 10 s. Kararlı pencere ve aday katsayı kaydedilir. |
+| 4 | Ayarları girip yeniden derleyin, iki X kontrolünü tekrarlayın, ardından LB + RB + Y | Aynı PI denetleyicisini en çok 10 s sınayın. `VALIDATED=false` kalır. Besleyici kullanılamaz. |
+
+- [ ] İki X darbesinde de gerçek dönüşün istenen atış yönünde olduğunu gözle doğrulayın. Boştaki motor deney sonunda BRAKE'e döner. Ters hareket, sayım kaybı veya bağlanma varsa durun. Enerjiyi kesip mekanik bağlantıyı ve kabloları denetleyin. İki X doğrulaması aynı oturumda geçmeden A ve Y başlamaz. Milin dönmesi çalışma sırasında her bir motorun ayrı ayrı sağlıklı olduğunu göstermez.
+- [ ] A sırasında bataryanın başlangıç ve en düşük gerilimini, hız tepesini ve kararlı pencereyi kaydedin. İlk 1,5 s sonrasında en az 1,5 s ve 10 ayrı örnek gerekir. Tepe-tepe farkı minimum hızın %6'sını aşarsa pencere yenilenir. İlk kararlı pencere ortalama tick/s, tepe-tepe değişim, ortalama gerilim ve desteklenen sol/sağ akımlar ile RAM'de tutulur. Yeni seçimden önce değerleri kaydedin. Gerilim okumaları arasında en düşük geçerli Hub değeri kullanılır. Herhangi bir okuma [REV Expansion Hub giriş aralığı](https://docs.revrobotics.com/duo-control/control-system-overview/expansion-hub-basics) olan 8–15 V dışındaysa deney durur. Bu aralık bataryanın tam dolu olduğunu kanıtlamaz.
+- [ ] Aday `FEEDFORWARD = 0.95 × ortalama V / ortalama tick/s`. Bu tek çalışma noktasından elde edilen yaklaşık değerdir. Sürtünme, yük ve batarya düşümüyle değişebilir. Adayı otomatik kaydetmeyin. Farklı paketlerle tekrarlayın. Hedefi düşük çalışma geriliminde ve gerçek yükte de korunabilen hızdan seçin. Besleme gerilimi yetmezse PI hedef hızı koruyamaz.
+
+#### RobotConfig.Shooter alanları
+
+| Alan | Nasıl belirlenir |
+|---|---|
+| `SHARED_TARGET_TPS` | Tek pozitif hedef, sağ enkoder tick/s. Boşta tepe hızını doğrudan kullanmayın. |
+| `FEEDFORWARD` | A penceresindeki adaydan başlayıp Y ile doğrulanan V/(tick/s). |
+| `KP` | Hız hatası başına oransal düzeltme, V/(tick/s). Ölçümle pozitif değer belirleyin. |
+| `KI` | Hız hatasının zaman integraline uygulanan katsayı, V/tick. Y deneyinde oransal ayar için sıfır seçilebilir. Yarışmada pozitif olmalıdır. |
+| `MAX_POWER` | Deneyle doğrulanan normalize üst sınır, 0'dan büyük ve en çok 1. A ve X sabit tanılama komutlarına uygulanmaz. |
+| `RIGHT_TICKS_PER_FLYWHEEL_REV` | İsteğe bağlı. Birkaç tam atış tekeri devrindeki sağ enkoder sayım farkını devir sayısına bölün. RPM = 60 × tick/s / etkin sayım. Ölçülmediyse NaN bırakın. |
+| `LEFT_MAX_AMPS`, `RIGHT_MAX_AMPS` | İsteğe bağlı bağımsız üst sınırlar. Kalkış, normal yük ve toparlanma akımlarını ölçmeden NaN bırakın. Ayarlı kanalda aşım veya kullanılamayan ölçüm durdurur. Yazılım akım denetimi fiziksel koruma yerine geçmez. |
+| `VALIDATED` | Yön, tork katkısı, hız, akım, batarya ve STOP deneylerinden sonra kontrollü yüklü kabul için açılır. Bu sürümde false. |
+
+- [ ] Y ekranında hedef, ölçüm, hata, ortak güç, normalize FF ve PI katkıları, gerilim, akımlar, hazır ve toparlanma durumlarını izleyin. Hata = hedef − ölçüm. Komut = (FEEDFORWARD × hedef + KP × hata + KI × ∫hata dt) / V. Çıkış sıfır ile kalkışta kademeli artırılan `MAX_POWER` arasında sınırlıdır. Doyum yönünde integral büyümez. Kontrol en az 15 ms aralıkla güncellenir. İntegral ve kalkış adımı en çok 50 ms kabul edilir. Kalkış üst sınırı en az 500 ms kontrol süresinde açılır. Sağ enkoderde hem hareket hem pozitif hız görülene kadar kapalı çevrim komutu %15 ile sınırlandırılır. Önce oransal tepkiyi, sonra sürekli hatayı ve toparlanmayı ayrı deneylerle ayarlayın.
+- [ ] Hazır durumu için 200 ms boyunca ±%3 gerekir. ±%5 dışına çıkınca besleme kesilir. Yeniden hazır olmak için yine 200 ms gerekir. Başlangıçta 500 ms içinde hareket gelmezse, hareketten sonra hız veya sayım kaybolursa, geri bildirim aralığı 150 ms'ye ulaşırsa, yön tersse, kapalı çevrimde hız hedefi %15'ten fazla aşarsa veya 4 s boyunca hız tutulamazsa sistem durur. Mod veya kanal hatası da kilitlenir. Arızayı giderip yeniden INIT yapın. STOP ve arıza denetleyiciyi sıfırlar.
+- [ ] Tanılamada kararlı sonuçları ve STOP'u doğrulayın. Kontrollü Main testinde gerçek atış yüküyle hız düşüşü, toparlanma, akımlar ve besleyici kesilmesini ölçün. Başarısızlıkta `VALIDATED=false` durumuna dönün. Görüş ve otonom onaylarını ayrı tutun.
 
 ### 4. Görüş ve ilk yüklü atış
 
 - [ ] **ITOBOT Diag: Vision** içinde START sonrası D-pad sol RED veya sağ BLUE. Ham ilk algı ile Eligible CELL alanını ayırın. SDK 12 kümeleri RED SCORING 30–33, RED AUDIENCE 34–37, BLUE AUDIENCE 38–41 ve BLUE SCORING 42–45. Kamera dik ve atış ekseninde olmalı. Roll mutlak değeri 90° altı bir yön kestirimidir. Devrilen HIVE, ters CELL, örtülme, yanlış ittifak, iki uygun küme ve görüntü kesintisini deneyin.
-- [ ] **Main manuel** için önce sistemi boşaltın ve güvenli bir atış alanı seçin. Ölçülen iki sürdürülebilir hız hedefini kontrollü test derlemesinde `Shooter.VALIDATED` ile onaylayın. START ile iki atıcı çalışır. Kamera ve ittifak olmadan RT'yi deneyin. Besleyici yalnız iki motor hazırken çalışmalı. RT bırakıldığında, LT ile birlikte basıldığında, hız düştüğünde veya donanım hatasında kesilmeli. Hız toparlanınca yalnız RT hâlâ basılıysa besleme yeniden başlayabilir. Feeder kanalının devre dışı kalması veya mod kaybı atıcıları da durdurur. Hatanın nedenini giderip yeniden INIT yapın.
+- [ ] **Main manuel** için önce sistemi boşaltın ve güvenli bir atış alanı seçin. Ortak mil hedefini ve PI ayarlarını kontrollü test derlemesinde `Shooter.VALIDATED` ile onaylayın. START ile ortak milin iki motoru çalışır. Kamera ve ittifak olmadan RT'yi deneyin. Besleyici yalnız mil hazırken ve iki motor ile besleyici kanalı geçerliyken çalışmalı. RT bırakıldığında, LT ile birlikte basıldığında, hız düştüğünde veya donanım hatasında kesilmeli. Hız toparlanınca yalnız RT hâlâ basılıysa besleme yeniden başlayabilir. Feeder kanalının devre dışı kalması veya mod kaybı atıcıları da durdurur. Hatanın nedenini giderip yeniden INIT yapın.
 - [ ] **Main görüş desteği** için `Vision.MIN_RANGE_METERS`, `MAX_RANGE_METERS`, `AIM_BEARING_OFFSET_RADIANS` ve `TELEOP_FEED_VERIFIED` ayrı onay gerektirir. INIT sırasında ittifak seçin. LB tek başına beslememeli. LB + RT ile doğru CELL, menzil, yatay açı ve duruşu doğrulayın. Kare 100 ms'den eskiyse, hedef kaybolursa, sağ çubukla dönüşü devralırsanız veya robot hareket ederse besleme kesilmeli. Yeniden kilit için en az 150 ms'ye yayılmış üç farklı kare gerekir. **Önce RT'yi bırakın.** RT basılıyken LB'yi bırakmak manuel besleme ister. Kontrollü yükte menzili, dağılımı, tek parça besleme süresini ve hız toparlanmasını ölçün. Başarısız onayı geri alın.
 - [ ] **ITOBOT: Auto Preload** için RED tarafında elle hizalayın. `aimOffsetRad`, `minRangeMeters`, `maxRangeMeters`, `pulseMs` (tek indeks), `gapMs` (asgari mekanik ara) ve `aimVerified` ayrı otonom ayarlarıdır. En fazla 100 ms eski, aynı CELL'e ait en az üç farklı kare en az 150 ms'ye yayılmalı. Duruş, hız ve kilit kaybında besleme kesilir. Yarım kalan darbe bir deneme sayılır. Her pencere en çok dört denemedir. Her darbeden sonra yeni kilit gerekir. Dört atışın fiziksel sonucunu gözle sayın. Yazılım parça çıkışını ya da skorunu ölçmez.
 
@@ -211,7 +239,7 @@ Referans koordinatları inç ve derece cinsindendir. P3 son yönü görselleşti
 
 | Olay | Yazılım üst sınırı | Geçiş koşulu |
 |---|---:|---|
-| START, iki atıcı, P1 | 5 s | Ölçülen varış ve duruş |
+| START, ortak mil hız kontrolü, P1 | 5 s | Ölçülen varış ve duruş |
 | FIRST | 6 s | RED CELL kilidi ve dört besleme denemesi. Kalan çevrim bütçesi yoksa yerinde duruş |
 | P2, FACE | 5,5 s ve 2,5 s | Toplama öncesi konum, 180° ve duruş |
 | DEPLOY | 3 s | DOWN (0,0) komutundan sonra `deployMs` bekleme |

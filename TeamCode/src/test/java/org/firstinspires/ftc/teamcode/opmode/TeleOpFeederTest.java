@@ -16,8 +16,9 @@ public class TeleOpFeederTest {
     }
 
     private void ready() {
-        rig.sample(20, 1000, 1100);
-        rig.sample(220, 1000, 1100);
+        rig.sample(20, 1000);
+        rig.sample(120, 1000);
+        rig.sample(220, 1000);
         assertTrue(rig.shooter.gate.ready);
     }
 
@@ -37,7 +38,7 @@ public class TeleOpFeederTest {
     }
 
     private void assisted(int ms, boolean expected) {
-        rig.sample(ms, 1000, 1100);
+        rig.sample(ms, 1000);
         command(true, true, lock, frame(ms), true, ms, expected);
     }
 
@@ -49,18 +50,20 @@ public class TeleOpFeederTest {
     }
 
     @Test
-    public void manualNeedsNoCameraButBothMotorsMustSettleAndRecover() {
-        rig.sample(20, 1000, 1100);
+    public void manualNeedsNoCameraButShaftMustSettleAndRecover() {
+        rig.sample(20, 1000);
         command(true, false, null, TargetObservation.NONE, false, 20, false);
-        rig.sample(220, 1000, 1100);
+        rig.sample(120, 1000);
+        rig.sample(220, 1000);
         command(true, false, null, TargetObservation.NONE, false, 220, true);
-        rig.sample(240, 900, 1100);
+        rig.sample(240, 900);
         command(true, false, null, TargetObservation.NONE, false, 240, false);
-        rig.sample(260, 1000, 1100);
+        rig.sample(260, 1000);
         command(true, false, null, TargetObservation.NONE, false, 260, false);
-        rig.sample(460, 1000, 1100);
+        rig.sample(360, 1000);
+        rig.sample(460, 1000);
         command(true, false, lock, frame(100), false, 460, true);
-        rig.sample(480, 1000, 900);
+        rig.sample(480, 900);
         command(true, false, lock, frame(480), true, 480, false);
     }
 
@@ -113,13 +116,14 @@ public class TeleOpFeederTest {
     @Test
     public void assistedDipAndEncoderFaultCutPhysicalOutput() {
         acquire();
-        rig.sample(420, 1000, 900);
+        rig.sample(420, 900);
         command(true, true, lock, frame(420), true, 420, false);
-        rig.sample(440, 1000, 1100);
+        rig.sample(440, 1000);
+        rig.sample(540, 1000);
         assisted(640, false);
         assisted(720, false);
         assisted(800, true);
-        rig.sample(820, Double.NaN, 1100);
+        rig.sample(820, Double.NaN);
         command(true, false, lock, frame(820), true, 820, false);
         rig.assertStopped();
     }

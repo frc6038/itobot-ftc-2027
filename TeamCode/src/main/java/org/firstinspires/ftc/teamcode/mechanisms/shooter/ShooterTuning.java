@@ -1,218 +1,237 @@
 package org.firstinspires.ftc.teamcode.mechanisms.shooter;
 
-import static com.qualcomm.robotcore.hardware.DcMotor.RunMode.*;
-
 import static org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.*;
+import static org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystem.Run.*;
 
 import com.qualcomm.robotcore.eventloop.opmode.*;
-import com.qualcomm.robotcore.hardware.*;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
+import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystem.Run;
 
 @TeleOp(name = "ITOBOT: Shooter RPM Tuning", group = "Diagnostics")
 public final class ShooterTuning extends OpMode {
-    private ShooterSubsystem shooter;
-    private boolean released, running, closed, checking, verified;
-    private long start, window, lastSample;
-    private int lp, rp, n, passed;
-    private long lastWindowSample;
-    private double minVolts;
-    private double sumL, sumR, minL, minR, maxL, maxR, peakL, peakR, volts;
-    private String result = "No measurement";
+    private Session session;
 
     public void init() {
         hardwareMap.get(DcMotorEx.class, RobotConfig.Intake.NAME).setPower(0);
-        shooter = new ShooterSubsystem(hardwareMap, false);
+        session = new Session(new ShooterSubsystem(hardwareMap, false));
+        telemetry.addLine(
+                "Unload. Release controls and wait for rest. LB + RB + X twice, then A or Y.");
     }
 
     public void loop() {
         try {
-            tick();
+            session.tick(
+                    gamepad1.left_bumper,
+                    gamepad1.right_bumper,
+                    gamepad1.x,
+                    gamepad1.a,
+                    gamepad1.y,
+                    gamepad1.b);
+            telemetry.addLine("Hold LB + RB + X pulse / A baseline / Y PI. B or release stops.");
+            telemetry.addData(
+                    "Run / rest armed / pulses passed",
+                    "%s / %b / %d",
+                    session.run,
+                    session.armed,
+                    session.passed);
+            if (session.run.pulse()) telemetry.addData("Single motor command", PULSE_POWER);
+            if (session.run == OFF && session.shooter.gate.fault.isEmpty()) {
+                telemetry.addData(
+                        "Idle right ticks / ticks/s",
+                        "%d / %.1f",
+                        session.idleTicks,
+                        session.idleSpeed);
+            }
+            telemetry.addData("Result", session.result);
+            telemetry.addData("Start / min V", "%.2f / %.2f", session.startV, session.minV);
+            session.shooter.show(telemetry);
+            Window w = session.window;
+            if (w.complete) {
+                telemetry.addData(
+                        "Stable mean / p-p ticks/s / n",
+                        "%.2f / %.2f / %d",
+                        w.mean,
+                        w.high - w.low,
+                        w.count);
+                telemetry.addData(
+                        "Mean V / left A / right A",
+                        "%.2f / %.2f / %.2f",
+                        w.volts / w.count,
+                        w.left / w.count,
+                        w.right / w.count);
+                telemetry.addData(
+                        "Mean RPM (NaN if unknown)",
+                        "%.2f",
+                        SpeedGate.flywheelRpm(w.mean, RIGHT_TICKS_PER_FLYWHEEL_REV));
+                if (Double.isFinite(w.candidate))
+                    telemetry.addData(
+                            "Candidate FF V/(tick/s), record manually", "%.9f", w.candidate);
+            }
         } catch (RuntimeException e) {
             stop();
             throw e;
         }
     }
 
-    private void tick() {
-        long now = System.nanoTime() / 1000000;
-        boolean arm = gamepad1.left_bumper && gamepad1.right_bumper;
-        DcMotorEx l = shooter.left, r = shooter.right;
-        int buttons = (gamepad1.x ? 1 : 0) + (gamepad1.a ? 1 : 0) + (gamepad1.y ? 1 : 0);
-        if (!gamepad1.left_bumper && !gamepad1.right_bumper && buttons == 0 && !gamepad1.b)
-            released = true;
-        if (released
-                && arm
-                && buttons == 1
-                && !running
-                && !gamepad1.b
-                && (verified || gamepad1.x)
-                && shooter.gate.fault.isEmpty()) {
-            checking = gamepad1.x;
-            if (checking) {
-                if (passed == 2) passed = 0;
-                verified = false;
-            }
-            released = false;
-            closed = gamepad1.y;
-            if (closed && (!SpeedGate.validTarget(LEFT_TPS) || !SpeedGate.validTarget(RIGHT_TPS))) {
-                result = "Set both trial targets in ticks/s before Y";
-                return;
-            }
-            minVolts = volts = ShooterSubsystem.voltage(hardwareMap);
-            if (!Double.isFinite(volts)) {
-                result = "Missing battery reading";
-                return;
-            }
-            start = lastSample = now;
-            peakL = peakR = 0;
-            n = 0;
-            lp = l.getCurrentPosition();
-            rp = r.getCurrentPosition();
-            running = true;
-            result = "Waiting for stability";
-            if (closed) {
-                l.setMode(RUN_USING_ENCODER);
-                r.setMode(RUN_USING_ENCODER);
-                shooter.trial();
-            } else {
-                l.setMode(RUN_WITHOUT_ENCODER);
-                r.setMode(RUN_WITHOUT_ENCODER);
-                l.setPower(checking ? (passed == 0 ? .15 : 0) : POWER);
-                r.setPower(checking ? (passed == 1 ? .15 : 0) : POWER);
-            }
-        }
-        if (running
-                && (!arm
-                        || buttons != 1
-                        || !(checking ? gamepad1.x : closed ? gamepad1.y : gamepad1.a)
-                        || gamepad1.b
-                        || now - start >= 10000)) stopRun();
-        // Remove power before checking the pulse outcome. Read velocity before braking.
-        double a = l.getVelocity(), b = r.getVelocity();
-        if (running && checking && now - start >= RESPONSE_MS) {
-            stopRun();
-            int dl = l.getCurrentPosition() - lp, dr = r.getCurrentPosition() - rp;
-            if (pulsePassed(passed, dl, dr, a, b)) {
-                verified = ++passed == 2;
-                result =
-                        verified
-                                ? "Both passed. Confirm directions."
-                                : "Left passed. Release, X for right.";
-            } else {
-                result = "Check direction/crossed channels. Repeat X from left.";
-                passed = 0;
-            }
-        }
-        if (running) {
-            double v = ShooterSubsystem.voltage(hardwareMap);
-            if (!Double.isFinite(v)) {
-                result = "Voltage feedback lost";
-                stopRun();
-                return;
-            }
-            minVolts = Math.min(minVolts, v);
-            if (closed) {
-                shooter.update();
-                if (!shooter.gate.fault.isEmpty()) {
-                    result = shooter.gate.fault;
-                    stopRun();
-                }
-            }
-            peakL = Math.max(a, peakL);
-            peakR = Math.max(b, peakR);
-            if (!Double.isFinite(a + b) || a < 0 || b < 0) {
-                verified = false;
-                result = "Invalid or reversed";
-                stopRun();
-            } else if (now - lastSample >= RESPONSE_MS) {
-                int x = l.getCurrentPosition(), y = r.getCurrentPosition();
-                if (x - lp <= 0 || y - rp <= 0 || a == 0 || b == 0) {
-                    verified = false;
-                    result = "Check encoders";
-                    stopRun();
-                }
-                lp = x;
-                rp = y;
-                lastSample = now;
-            }
-            if (a == 0 || b == 0) n = 0;
-            if (running
-                    && !checking
-                    && now - start >= 1500
-                    && a > 0
-                    && b > 0
-                    && now - lastWindowSample >= 20) {
-                if (now - lastWindowSample >= RESPONSE_MS) n = 0;
-                lastWindowSample = now;
-                if (n == 0) {
-                    window = now;
-                    minL = maxL = a;
-                    minR = maxR = b;
-                    sumL = sumR = 0;
-                }
-                minL = Math.min(minL, a);
-                maxL = Math.max(maxL, a);
-                minR = Math.min(minR, b);
-                maxR = Math.max(maxR, b);
-                sumL += a;
-                sumR += b;
-                n++;
-                if (maxL - minL > 2 * TOLERANCE * minL || maxR - minR > 2 * TOLERANCE * minR) n = 0;
-                else if (now - window >= 1500 && n >= 10) {
-                    result =
-                            String.format(
-                                    "%s L/R %.1f / %.1f ticks/s, p-p %.1f / %.1f, n=%d",
-                                    closed ? "Trial" : "Candidate",
-                                    sumL / n,
-                                    sumR / n,
-                                    maxL - minL,
-                                    maxR - minR,
-                                    n);
-                    n = 0;
-                }
-            }
-        }
-        telemetry.addLine(
-                "Unload. Release all. Hold both bumpers + X pulse, A baseline or Y trial. B"
-                        + " stops.");
-        telemetry.addData("X test", passed == 1 ? "RIGHT" : "LEFT");
-        telemetry.addData("Start / min V / active", "%.2f / %.2f / %b", volts, minVolts, running);
-        telemetry.addData(
-                "Flywheel RPM (NaN = unknown gearing)",
-                "%.1f / %.1f",
-                SpeedGate.flywheelRpm(a, LEFT_TICKS_PER_FLYWHEEL_REV),
-                SpeedGate.flywheelRpm(b, RIGHT_TICKS_PER_FLYWHEEL_REV));
-        telemetry.addData(
-                "L/R motors",
-                "%s %s / %s %s",
-                l.getMotorType().getName(),
-                l.getDirection(),
-                r.getMotorType().getName(),
-                r.getDirection());
-        telemetry.addData("Ticks L/R", "%d / %d", l.getCurrentPosition(), r.getCurrentPosition());
-        telemetry.addData("Live / peak ticks/s", "%.1f %.1f / %.1f %.1f", a, b, peakL, peakR);
-        telemetry.addData("Encoder pulse passed", verified);
-        telemetry.addData("Window", result);
-        if (closed) shooter.show(telemetry);
-        else shooter.showController(telemetry);
-    }
-
-    static boolean pulsePassed(int channel, int dl, int dr, double l, double r) {
-        return Double.isFinite(l)
-                && Double.isFinite(r)
-                && (channel == 0
-                        ? dl > 0 && dr == 0 && l > 0 && r == 0
-                        : channel == 1 && dr > 0 && dl == 0 && r > 0 && l == 0);
-    }
-
-    private void stopRun() {
-        running = false;
-        released = false;
-        shooter.stop();
-    }
-
     public void stop() {
-        if (shooter != null) stopRun();
+        if (session != null) session.stop();
+    }
+
+    /** Hold-to-run state. Require a fresh release and a stationary right encoder for each test. */
+    static final class Session {
+        final ShooterSubsystem shooter;
+        Run run = OFF;
+        Window window = new Window();
+        String result = "Release controls. X tests LEFT first.";
+        double startV, minV;
+        int passed;
+        boolean armed;
+        private long start, quietSince;
+        private int idleTicks, initialTicks;
+        private double idleSpeed;
+        private boolean released;
+
+        Session(ShooterSubsystem shooter) {
+            this.shooter = shooter;
+        }
+
+        void tick(boolean lb, boolean rb, boolean x, boolean a, boolean y, boolean b) {
+            long now = shooter.now();
+            int count = (x ? 1 : 0) + (a ? 1 : 0) + (y ? 1 : 0);
+            boolean held = lb && rb && !b && count == 1;
+            if (run == OFF) {
+                if (!shooter.gate.fault.isEmpty()) return;
+                boolean neutral = !lb && !rb && !b && count == 0;
+                int previous = idleTicks;
+                idleTicks = shooter.rightPosition();
+                idleSpeed = shooter.rightSpeed();
+                if (!released && neutral) {
+                    released = true;
+                    quietSince = now;
+                }
+                if (!released) return;
+                if (idleSpeed != 0 || idleTicks != previous) quietSince = now;
+                armed = now - quietSince >= SETTLE_MS;
+                if (count == 0 && !b) return;
+                released = false;
+                boolean canStart = armed && held;
+                armed = false;
+                if (!canStart || !x && passed != 2) {
+                    result = "Release, wait for rest, complete both X tests.";
+                    return;
+                }
+                if (x && passed == 2) passed = 0;
+                run = x ? (passed == 0 ? LEFT_PULSE : RIGHT_PULSE) : a ? BASELINE : TRIAL;
+                window = new Window();
+                shooter.begin(run);
+                if (!shooter.gate.fault.isEmpty()) {
+                    stop();
+                    return;
+                }
+                initialTicks = shooter.ticks;
+                start = shooter.lastSampleMs();
+                startV = minV = shooter.battery;
+                result = run.pulse() ? "Check physical direction" : "Waiting for stable window";
+                return;
+            }
+
+            long age = now - start;
+            if (!held || !(run.pulse() ? x : run == BASELINE ? a : y) || age < 0) {
+                if (run.pulse()) {
+                    passed = 0;
+                    result = "Interrupted. Repeat from LEFT.";
+                } else if (!window.complete) result = "Stopped before a stable window";
+                stop();
+                return;
+            }
+            if (run.pulse() && age >= RESPONSE_MS) {
+                boolean moved = shooter.gate.fresh(now) && shooter.gate.responsive;
+                stop();
+                int end = shooter.rightPosition();
+                if (moved && end - initialTicks > 0 && end - shooter.ticks >= 0) {
+                    passed++;
+                    result =
+                            passed == 1
+                                    ? "LEFT positive. Release, next X RIGHT."
+                                    : "Both positive. Confirm actual direction before A or Y.";
+                } else {
+                    passed = 0;
+                    result = "No fresh right encoder motion. Inspect shaft and wiring.";
+                }
+                return;
+            }
+            if (age >= 10000) {
+                if (!window.complete) result = "Timeout without stable window";
+                stop();
+                return;
+            }
+            shooter.update();
+            if (!shooter.gate.fault.isEmpty()) {
+                stop();
+                return;
+            }
+            minV = Math.min(minV, shooter.battery);
+            long sample = shooter.lastSampleMs();
+            if (!run.pulse() && sample - start >= 1500 && !window.complete) {
+                window.record(
+                        sample,
+                        shooter.gate.speed,
+                        shooter.battery,
+                        shooter.leftAmps,
+                        shooter.rightAmps,
+                        run == BASELINE);
+                if (window.complete)
+                    result =
+                            run == BASELINE
+                                    ? "Baseline recorded in RAM"
+                                    : "PI trial recorded in RAM";
+            }
+        }
+
+        void stop() {
+            released = armed = false;
+            run = OFF;
+            shooter.stop();
+        }
+    }
+
+    /** Freeze the first stable window. The reference duty comes from the A command. */
+    static final class Window {
+        long first, last;
+        int count;
+        boolean complete;
+        double low, high, sum, volts, left, right, mean, candidate = Double.NaN;
+
+        void record(long ms, double speed, double v, double l, double r, boolean baseline) {
+            if (complete || count > 0 && ms - last < 20) return;
+            if (count > 0 && ms - last >= MAX_SAMPLE_GAP_MS) count = 0;
+            if (count == 0) {
+                first = ms;
+                low = high = speed;
+                sum = volts = left = right = 0;
+            }
+            last = ms;
+            low = Math.min(low, speed);
+            high = Math.max(high, speed);
+            if (!(low > 0)
+                    || !Double.isFinite(high)
+                    || !ShaftController.validVoltage(v)
+                    || high - low > 2 * TOLERANCE * low) {
+                count = 0;
+                return;
+            }
+            count++;
+            sum += speed;
+            volts += v;
+            left += l;
+            right += r;
+            if (ms - first >= 1500 && count >= 10) {
+                mean = sum / count;
+                if (baseline) candidate = BASELINE_POWER * (volts / count) / mean;
+                complete = true;
+            }
+        }
     }
 }

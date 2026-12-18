@@ -188,7 +188,7 @@ abstract class BaseTeleOp extends OpMode {
             if (request && assisted && shooter.gate.ready) locked = lock.update(target, now, still);
             else lock.reset();
         }
-        // Both paths pass through the same live dual-encoder and fault interlock.
+        // Both paths pass through the same shared-shaft speed and fault interlock.
         return shooter.feed(request && (!assisted || locked));
     }
 
@@ -204,7 +204,7 @@ abstract class BaseTeleOp extends OpMode {
         telemetry.addData("Shooter/feeder", profile == TeleOpProfile.TEST
                 ? "DISABLED (0 power)" : ShooterSubsystem.approved()
                 ? (RobotConfig.Vision.TELEOP_FEED_VERIFIED ? "RT manual / LB+RT vision, both speed gated"
-                        : "RT speed gated / LB+RT locked") : "LOCKED - targets not validated");
+                        : "RT speed gated / LB+RT locked") : "LOCKED - shaft control not validated");
     }
 
     @Override

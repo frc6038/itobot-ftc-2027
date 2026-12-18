@@ -15,8 +15,8 @@ The upstream SDK is deliberately left intact. To update it, add the official FTC
 Bu proje FTC BIOBUZZ robotunun Android Studio projesidir. Ana sürüş modu **ITOBOT: Main TeleOp** adını taşır. Bu dal fiziksel kabul bekliyor. Tanılama için önce aşağıdaki kilitleri ve donanım rehberini kontrol edin.
 
 - Sol çubuk robotun önüne göre ileri/geri ve yana hareket ettirir; sağ çubuk döndürür. RB hassas sürüştür, B yön tutmayı açar ve A IMU yönünü sıfırlar.
-- **Main TeleOp** içinde onaylı hız hedefleri varsa START iki atıcının bağımsız hız denetimini başlatır. LT yalnız intake çalıştırır. RT intake'i çalıştırır ve besleme ister. İki tetik birlikte basılıysa intake ve besleyici durur. STOP tüm motorları durdurur.
-- **RT tek başına** manuel beslemedir. Kamera veya ittifak gerekmez. İki atıcının da hazır olması ve donanım hatası bulunmaması gerekir. **LB + RT** ayrıca onaylı görüş ayarları, doğru CELL, geçerli menzil ve açı, kararlı görüntü ve hareketsiz robot gerektirir. Sağ çubukla dönüşü devralmak bu şartları kaldırmaz. Beslemeyi kesmek için önce RT'yi bırakın. RT basılıyken LB'yi bırakmak manuel besleme ister.
+- **Main TeleOp** içinde START, kalibrasyon onaylıysa ortak milin hız denetimini başlatır. İki motor aynı normalize güç komutunu alır. Hız ve konum yalnız sağ enkoderden okunur. LT yalnız intake çalıştırır. RT intake'i çalıştırır ve besleme ister. İki tetik birlikte basılıysa intake ve besleyici durur. STOP tüm motorları durdurur.
+- **RT tek başına** manuel beslemedir. Kamera veya ittifak gerekmez. Ortak milin hedef hızda kararlı olması, sağ enkoderin güncel veri vermesi ve iki motorla besleyici kanalının hatasız olması gerekir. **LB + RT** ayrıca onaylı görüş ayarları, doğru CELL, geçerli menzil ve açı, kararlı görüntü ve hareketsiz robot gerektirir. Sağ çubukla dönüşü devralmak bu şartları kaldırmaz. Beslemeyi kesmek için önce RT'yi bırakın. RT basılıyken LB'yi bırakmak manuel besleme ister.
 - Webcam Robot Configuration'da `Webcam 1` olarak tanımlanmalı, dik ve atış yönüne bakmalıdır. INIT sırasında gamepad 1 D-pad sol ile RED, sağ ile BLUE seçilir. İttifak seçilmeden otomatik nişan çalışmaz.
 - LB basılıyken kamera seçilen ittifakın puanlanabilir CELL AprilTag grubuna yatay yönde döner. Sol çubukla sürüş devam eder; sağ çubuğu oynatmak otomatik dönüşü bırakır. Hedef görünmezse otomatik dönüş durur. Kamera yoksa manuel sürüş kullanılabilir.
 - Kamera CELL grubunun adını ve roll açısını kontrol eder; yukarı dönük olduğu değerlendirilen hedefi seçer. Değerler kamera montajı ve robot üzerinde ayar gerektirir. Bu özellik otomatik ateş etmez, mesafe ayarlamaz ve hedefi aramak için robotu döndürmez.
@@ -35,11 +35,13 @@ Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidi
 
 ## Yarışma sürümü ve kilitler
 
-**ITOBOT-COMPETITION-004 · Saha kararı NO-GO.** Bu derlemede iki tick/s hedefi ölçülmediği ve `Shooter.VALIDATED=false` olduğu için Main'de atıcılar ve besleyici kapalıdır. RT yalnız intake çalıştırır. Açık çevrime geçilmez. `Vision.TELEOP_FEED_VERIFIED` yalnız LB + RT beslemesine uygulanır. Otonom atışlar kendi görüş ve hız kilitlerini her zaman gerektirir. Test TeleOp atıcı ve besleyiciyi daima kapalı tutar. Ön ToF koruması ölçüm ve onay bekler.
+**ITOBOT-COMPETITION-005 · Saha kararı NO-GO.** İki atıcı motoru aynı mile bağlı. Sol enkoder kullanılmıyor. Her iki motor `RUN_WITHOUT_ENCODER` modunda çalışır. `ShooterSubsystem` sağ enkoderi kullanarak tek PI döngüsünü ve batarya gerilimine göre ileri beslemeyi yürütür. Ortak mil hızı iki motorun da tork ürettiğini kanıtlamaz.
+
+`RobotConfig.Shooter` içinde `SHARED_TARGET_TPS`, `FEEDFORWARD`, `KP`, `KI` ve `MAX_POWER` ölçüm bekliyor. `VALIDATED=false` olduğu için Main'de RT yalnız intake'i çalıştırır. Otonom atış da kilitlidir. Test TeleOp atıcıları ve besleyiciyi daima kapalı tutar. `Vision.TELEOP_FEED_VERIFIED` yalnız LB + RT içindir. Ön ToF onayı ayrıdır. [Ortak mil kalibrasyon adımları](docs/HARDWARE.md#shared-shaft).
 
 | Driver Station adı | Gamepad 1 ve başlangıç koşulu |
 |---|---|
-| ITOBOT: Shooter RPM Tuning | Boş mekanizma. Tümünü bırakın. LB+RB+X önce sol, bırakıp tekrar LB+RB+X sağ kanal. İkisi geçince LB+RB+A referans veya LB+RB+Y hız denemesi. B ya da bırakma durdurur. |
+| ITOBOT: Shooter RPM Tuning | Mekanizma boşken tuşları bırakın ve duruş onayını bekleyin. LB+RB+X ile önce sol, bırakıp tekrar LB+RB+X ile sağ motoru sınayın. İki pozitif darbeden sonra LB+RB+A ile %95 referans veya LB+RB+Y ile ortak PI deneyin. B veya tuş bırakma durdurur. |
 | ITOBOT: Drive Encoder Diagnostic | Tekerlekler havada. LB+RB ile X sol ön, Y sağ ön, A sol arka, B sağ arka. Her deneme arasında bırakın. |
 | ITOBOT Diag: Vision | START sonrası D-pad sol RED, sağ BLUE. Ham gözlem ve seçilen CELL ayrı gösterilir. |
 | ITOBOT: Auto Preload | RED, önceden elle hizalı, sabit. Menzil, ofset, besleme süresi ve atıcı onayı gerekir. |
