@@ -6,6 +6,8 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.util.MathUtil;
+import org.firstinspires.ftc.teamcode.safety.CollisionGuard;
+import org.firstinspires.ftc.teamcode.safety.RevDistanceSensorIO;
 
 /** REV adapter: this is where physical motor polarity belongs, never in mecanum mixing. */
 public final class RevMecanumDriveIO implements DriveIO {
@@ -14,6 +16,22 @@ public final class RevMecanumDriveIO implements DriveIO {
     private final DcMotorEx rearLeft;
     private final DcMotorEx rearRight;
     private final DcMotorEx[] motors;
+    private int[] previousShotSample;
+    private CollisionGuard guard;
+    private RevDistanceSensorIO leftTof, rightTof;
+    private boolean limited, frontUnknown;
+
+    public boolean forwardUnobserved() { return frontUnknown; }
+
+    public boolean forwardLimited() { return limited; }
+
+    /** Raw counts suffice for a standstill veto. Never infer a field pose from these. */
+    public boolean wheelsStopped() {
+        int[] current = positions();
+        boolean still = java.util.Arrays.equals(previousShotSample, current);
+        previousShotSample = current;
+        return still;
+    }
 
     public int[] positions() {
         int[] values = new int[4];
@@ -29,6 +47,12 @@ public final class RevMecanumDriveIO implements DriveIO {
                 RobotConfig.Drive.FRONT_LEFT_DIRECTION, RobotConfig.Drive.FRONT_RIGHT_DIRECTION,
                 RobotConfig.Drive.REAR_LEFT_DIRECTION, RobotConfig.Drive.REAR_RIGHT_DIRECTION,
                 RobotConfig.Drive.USE_ENCODERS);
+        if (RobotConfig.Safety.FRONT_TOF_VERIFIED) {
+            guard = new CollisionGuard(RobotConfig.Safety.HARD_STOP_METERS,
+                    RobotConfig.Safety.SLOWDOWN_START_METERS);
+            leftTof = new RevDistanceSensorIO(hardwareMap, RobotConfig.Safety.FRONT_LEFT_TOF_NAME);
+            rightTof = new RevDistanceSensorIO(hardwareMap, RobotConfig.Safety.FRONT_RIGHT_TOF_NAME);
+        }
     }
 
     public RevMecanumDriveIO(HardwareMap hardwareMap, String frontLeftName, String frontRightName,
@@ -55,6 +79,32 @@ public final class RevMecanumDriveIO implements DriveIO {
 
     @Override
     public void setWheelSpeeds(WheelSpeeds wheelSpeeds) {
+        apply(wheelSpeeds, false);
+    }
+
+    public void setAutonomousWheelSpeeds(WheelSpeeds wheelSpeeds) {
+        apply(wheelSpeeds, true);
+    }
+
+    private void apply(WheelSpeeds wheelSpeeds, boolean autonomous) {
+        limited = frontUnknown = false;
+        if (!Double.isFinite(wheelSpeeds.frontLeft + wheelSpeeds.frontRight
+                + wheelSpeeds.rearLeft + wheelSpeeds.rearRight)) {
+            stop();
+            throw new IllegalArgumentException("Non-finite drive command");
+        }
+        if (guard != null && wheelSpeeds.frontLeft + wheelSpeeds.frontRight
+                + wheelSpeeds.rearLeft + wheelSpeeds.rearRight > 1e-9) {
+            double left = leftTof.getDistanceMeters(), right = rightTof.getDistanceMeters();
+            frontUnknown = !Double.isFinite(left) && !Double.isFinite(right);
+            WheelSpeeds safe = guard.limit(wheelSpeeds, left, right);
+            limited = safe != wheelSpeeds;
+            if (autonomous && (limited || frontUnknown)) {
+                stop();
+                return;
+            }
+            wheelSpeeds = safe;
+        }
         frontLeft.setPower(MathUtil.clamp(wheelSpeeds.frontLeft, -1.0, 1.0));
         frontRight.setPower(MathUtil.clamp(wheelSpeeds.frontRight, -1.0, 1.0));
         rearLeft.setPower(MathUtil.clamp(wheelSpeeds.rearLeft, -1.0, 1.0));

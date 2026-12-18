@@ -9,8 +9,8 @@ enum TeleOpProfile {
         return competitionEnabled && !bench && travelVerified;
     }
 
-    double shooterPower(double configuredPower) {
-        return this == COMPETITION ? configuredPower : 0.0;
+    boolean shooterEnabled() {
+        return this == COMPETITION;
     }
 
     double feederPower(boolean intakeAndFeedRequested) {

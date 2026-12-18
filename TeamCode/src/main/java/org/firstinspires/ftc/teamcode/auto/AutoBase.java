@@ -36,14 +36,11 @@ abstract class AutoBase extends OpMode {
     }
 
     public void init() {
-        enabled =
-                c.permitted(m.mode)
-                        && (!scoring || Shooter.VALIDATED)
-                        && (!flower
-                                || Lift.COMPETITION_ENABLED
-                                        && Lift.ASSEMBLED_TRAVEL_VERIFIED
-                                        && !Lift.DISCONNECTED_BENCH_TEST)
-                        && Intake.ENABLED;
+        boolean liftApproved =
+                Lift.COMPETITION_ENABLED
+                        && Lift.ASSEMBLED_TRAVEL_VERIFIED
+                        && !Lift.DISCONNECTED_BENCH_TEST;
+        enabled = c.mayArm(m.mode, ShooterSubsystem.approved(), liftApproved, Intake.ENABLED);
         telemetry.addData("RED only", m.mode == PRELOAD ? "Stationary" : c.profile);
         telemetry.addData(
                 "Safety gate",
@@ -56,12 +53,13 @@ abstract class AutoBase extends OpMode {
         }
         drive = new RevMecanumDriveIO(hardwareMap);
         imu = new RevImuHeadingSource(hardwareMap);
-        intake =
-                new IntakeSubsystem(
-                        new RevIntakeIO(hardwareMap),
-                        Intake.INTAKE_POWER,
-                        Intake.OUTTAKE_POWER,
-                        Intake.TRIGGER_DEADBAND);
+        if (m.mode != PATH)
+            intake =
+                    new IntakeSubsystem(
+                            new RevIntakeIO(hardwareMap),
+                            Intake.INTAKE_POWER,
+                            Intake.OUTTAKE_POWER,
+                            Intake.TRIGGER_DEADBAND);
         shooter = new ShooterSubsystem(hardwareMap, !scoring);
         if (flower) {
             lift = new DualServoLift(hardwareMap);
@@ -96,6 +94,10 @@ abstract class AutoBase extends OpMode {
                 return;
             }
             m.start();
+            if (m.stage == DONE || expired()) {
+                finish(m.stage == DONE ? m.reason : "Deadline");
+                return;
+            }
             if (scoring) shooter.start();
             if (!shooter.gate.fault.isEmpty()) {
                 finish(shooter.gate.fault);
@@ -108,13 +110,22 @@ abstract class AutoBase extends OpMode {
         }
     }
 
+    private boolean expired() {
+        return System.nanoTime() - start >= c.deadline * 1000000L;
+    }
+
     private void transition() {
         drive.stop();
         shooter.feed(false);
+        if (intake != null && !m.intake()) intake.stop();
         if (lock != null) lock.reset();
         nav.enter(m.stage);
         if (!nav.fault.isEmpty()) {
             finish(nav.fault);
+            return;
+        }
+        if (expired()) {
+            finish("Deadline");
             return;
         }
         if (m.stage == DEPLOY || m.stage == RETRACT) {
@@ -138,7 +149,7 @@ abstract class AutoBase extends OpMode {
     }
 
     private void active() {
-        if (System.nanoTime() - start >= c.deadline * 1000000L) {
+        if (expired()) {
             finish("Deadline");
             return;
         }
@@ -164,8 +175,10 @@ abstract class AutoBase extends OpMode {
                 aiming
                         ? camera.getScorableTarget("RED", System.nanoTime())
                         : TargetObservation.NONE;
+        boolean still = nav.still() && (!aiming || m.mode != PRELOAD || drive.wheelsStopped());
         long now = System.nanoTime(), ms = (now - start) / 1000000;
-        boolean aligned = aiming && lock.update(target, now, nav.still());
+        boolean aligned = aiming && lock.update(target, now, still);
+        boolean wasFeeding = m.feed;
         boolean arrived =
                 nav.compute(m.stage, ms - m.entered, aiming ? lock.turn : 0, m.mode == PRELOAD);
         m.tick(ms, arrived, aligned, shooter.gate.ready, nav.fault);
@@ -173,20 +186,29 @@ abstract class AutoBase extends OpMode {
             finish(m.reason);
             return;
         }
-        if (System.nanoTime() - start >= c.deadline * 1000000L) {
+        if (expired()) {
             finish("Deadline");
             return;
         }
         if (m.entry) transition();
         if (m.stage == DONE) return;
-        if (m.request && !target.isFresh(System.nanoTime(), Vision.MAX_TARGET_AGE_NANOS)) {
-            m.feed = m.request = false;
-            lock.reset();
+        if (m.feed && !target.isFresh(System.nanoTime(), Vision.MAX_TARGET_AGE_NANOS))
+            m.interruptFeed(ms);
+        if (wasFeeding && !m.feed) lock.reset();
+        if (!shooter.feed(m.feed) && m.feed) m.interruptFeed(ms);
+        if (intake != null) intake.update(m.intake() ? 1 : 0, 0);
+        if (expired()) {
+            finish("Deadline");
+            return;
         }
-        shooter.feed(m.request);
-        intake.update(m.intake() ? 1 : 0, 0);
-        if (!m.entry) drive.setWheelSpeeds(nav.output);
-        if (System.nanoTime() - start >= c.deadline * 1000000L) {
+        if (!m.entry) {
+            drive.setAutonomousWheelSpeeds(nav.output);
+            if (drive.forwardLimited() || drive.forwardUnobserved()) {
+                finish(drive.forwardLimited() ? "Forward obstacle" : "Front ToF unavailable");
+                return;
+            }
+        }
+        if (expired()) {
             finish("Deadline");
             return;
         }
@@ -226,8 +248,12 @@ abstract class AutoBase extends OpMode {
                 Math.toDegrees(target.bearingRadians));
         telemetry.addData(
                 "Lift command", lift == null ? "unused" : lift.command(0) + "/" + lift.command(1));
-        telemetry.addData("Intake", intake.getCommandedPower());
-        telemetry.addData("Inventory", scoring ? "4 assumed at start, current unknown" : "unknown");
+        if (intake != null) telemetry.addData("Intake", intake.getCommandedPower());
+        telemetry.addData(
+                "Inventory", m.inventoryUnknown || !scoring ? "Unknown" : "4 assumed at start");
+        if (scoring)
+            telemetry.addData(
+                    "Window attempts / total interrupted", "%d / %d", m.attempts, m.interrupted);
         telemetry.addData("Abort", m.reason);
         if (scoring) shooter.show(telemetry);
         telemetry.update();
@@ -235,6 +261,7 @@ abstract class AutoBase extends OpMode {
 
     private void finish(String reason) {
         m.abort(reason);
+        m.elapsed = (System.nanoTime() - start) / 1000000;
         halt();
         report(System.nanoTime());
         requestOpModeStop();
@@ -247,7 +274,11 @@ abstract class AutoBase extends OpMode {
             try {
                 if (shooter != null) shooter.stop();
             } finally {
-                if (intake != null) intake.stop();
+                try {
+                    if (intake != null) intake.stop();
+                } finally {
+                    if (nav != null) nav.release();
+                }
             }
         }
     }

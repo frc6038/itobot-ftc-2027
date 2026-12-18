@@ -3,6 +3,8 @@ package org.firstinspires.ftc.teamcode.vision;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.vision.VisionPortal;
 import org.firstinspires.ftc.vision.apriltag.AprilTagClusterDetection;
@@ -23,7 +25,8 @@ public final class VisionPortalVisionIO implements VisionSystem {
     }
 
     public VisionPortalVisionIO(HardwareMap hardwareMap, String cameraName) {
-        aprilTagProcessor = new AprilTagProcessor.Builder().build();
+        aprilTagProcessor = new AprilTagProcessor.Builder()
+                .setOutputUnits(DistanceUnit.INCH, AngleUnit.DEGREES).build();
         visionPortal = new VisionPortal.Builder()
                 .setCamera(hardwareMap.get(WebcamName.class, cameraName))
                 .addProcessor(aprilTagProcessor)
@@ -49,11 +52,17 @@ public final class VisionPortalVisionIO implements VisionSystem {
 
     /** BIOBUZZ scoring selection, for an upright camera facing the launch direction. */
     public TargetObservation getScorableTarget(String alliance, long nowNanos) {
+        if (visionPortal.getCameraState() != VisionPortal.CameraState.STREAMING)
+            return TargetObservation.NONE;
+        return select(aprilTagProcessor.getDetections(), alliance, nowNanos);
+    }
+
+    static TargetObservation select(List<AprilTagDetection> detections, String alliance, long nowNanos) {
         if (!"RED".equals(alliance) && !"BLUE".equals(alliance)) {
             return TargetObservation.NONE;
         }
         TargetObservation best = TargetObservation.NONE;
-        for (AprilTagDetection detection : aprilTagProcessor.getDetections()) {
+        for (AprilTagDetection detection : detections) {
             if (!(detection instanceof AprilTagClusterDetection) || detection.ftcPose == null) {
                 continue;
             }
@@ -63,6 +72,12 @@ public final class VisionPortalVisionIO implements VisionSystem {
             }
             String name = cluster.metadata.name;
             if (!(name.equals(alliance + " SCORING") || name.equals(alliance + " AUDIENCE"))
+                    || cluster.percentClusterFound <= 0 || cluster.percentClusterFound > 100
+                    || detection.distanceUnit != DistanceUnit.INCH || detection.frameAcquisitionNanoTime <= 0
+                    || !Double.isFinite(detection.ftcPose.x + detection.ftcPose.y + detection.ftcPose.z)
+                    || detection.ftcPose.y <= 0 || !Double.isFinite(detection.ftcPose.yaw)
+                    || !Double.isFinite(detection.ftcPose.pitch) || !Double.isFinite(detection.ftcPose.elevation)
+                    || Math.abs(detection.ftcPose.bearing) >= 90
                     || !Double.isFinite(detection.ftcPose.roll)
                     || Math.abs(detection.ftcPose.roll) >= 90.0
                     || !Double.isFinite(detection.ftcPose.range) || detection.ftcPose.range <= 0.0
@@ -73,10 +88,10 @@ public final class VisionPortalVisionIO implements VisionSystem {
                     detection.ftcPose.range * INCHES_TO_METERS,
                     Math.toRadians(detection.ftcPose.bearing),
                     Math.toRadians(detection.ftcPose.yaw), detection.frameAcquisitionNanoTime);
-            if (candidate.isFresh(nowNanos, RobotConfig.Vision.MAX_TARGET_AGE_NANOS)
-                    && (!best.visible || Math.abs(candidate.bearingRadians) < Math.abs(best.bearingRadians))) {
-                best = candidate;
-            }
+            if (!candidate.isFresh(nowNanos, RobotConfig.Vision.MAX_TARGET_AGE_NANOS)) continue;
+            // A single HIVE cannot have two upward cells. Do not guess during a tip.
+            if (best.visible) return TargetObservation.NONE;
+            best = candidate;
         }
         return best;
     }

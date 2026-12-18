@@ -2,7 +2,7 @@
 
 Team 6038 ITOBOT's 2026–2027 BIOBUZZ robot platform, built on the official FTC SDK 12.0 base.
 
-Team-owned code lives in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode`. Competition code uses FTC SDK 12.0.0, Java, Pedro Core 2.1.2 and the shared REV drive, shooter and DS3230 adapters. OTOS is optional.
+Team-owned code lives in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode`. Competition code uses FTC SDK 12.0.0, Java, Pedro Core 2.1.2 and the shared REV drive, shooter and DS3230 adapters. Competition localization uses four drive encoder channels and the REV IMU. OTOS is confined to optional diagnostics.
 
 Start with [Architecture](docs/ARCHITECTURE.md), [Hardware and calibration](docs/HARDWARE.md), [branching](docs/BRANCHING.md), and [milestones](docs/MILESTONES.md). Before powering a drivetrain, run **ITOBOT Diag: Drive Motor Direction** with wheels clear of the floor.
 
@@ -12,10 +12,10 @@ The upstream SDK is deliberately left intact. To update it, add the official FTC
 
 ## Robot kodu ve kullanım
 
-Bu proje FTC BIOBUZZ robotunun Android Studio projesidir. Ana sürüş modu **ITOBOT: Main TeleOp** adını taşır. Android Studio'da TeamCode uygulamasını Control Hub'a yükleyin; Driver Station üzerinden bu modu seçin.
+Bu proje FTC BIOBUZZ robotunun Android Studio projesidir. Ana sürüş modu **ITOBOT: Main TeleOp** adını taşır. Bu dal fiziksel kabul bekliyor. Tanılama için önce aşağıdaki kilitleri ve donanım rehberini kontrol edin.
 
 - Sol çubuk robotun önüne göre ileri/geri ve yana hareket ettirir; sağ çubuk döndürür. RB hassas sürüştür, B yön tutmayı açar ve A IMU yönünü sıfırlar.
-- Ölçülen hızlar onaylandıktan sonra START iki atıcının bağımsız hız denetimini başlatır. LT yalnız intake, RT intake ve besleme isteğidir. Besleyici ancak iki atıcı da hazırken çalışır. LT ve RT birlikte basılıysa ikisi durur. STOP ile motorlar durur.
+- Ölçülen hızlar onaylandıktan sonra START iki atıcının bağımsız hız denetimini başlatır. LT yalnız intake, RT intake ve besleme isteğidir. RT ile besleme için iki atıcının hazır olması, onaylı mesafe ve ofset, seçilen ittifaka ait kararlı CELL görüntüsü ve hareketsiz robot gerekir. LB yalnız dönüş yardımını kontrol eder. LT ve RT birlikte basılıysa ikisi durur. STOP ile motorlar durur.
 - Webcam Robot Configuration'da `Webcam 1` olarak tanımlanmalı, dik ve atış yönüne bakmalıdır. INIT sırasında gamepad 1 D-pad sol ile RED, sağ ile BLUE seçilir. İttifak seçilmeden otomatik nişan çalışmaz.
 - LB basılıyken kamera seçilen ittifakın puanlanabilir CELL AprilTag grubuna yatay yönde döner. Sol çubukla sürüş devam eder; sağ çubuğu oynatmak otomatik dönüşü bırakır. Hedef görünmezse otomatik dönüş durur. Kamera yoksa manuel sürüş kullanılabilir.
 - Kamera CELL grubunun adını ve roll açısını kontrol eder; yukarı dönük olduğu değerlendirilen hedefi seçer. Değerler kamera montajı ve robot üzerinde ayar gerektirir. Bu özellik otomatik ateş etmez, mesafe ayarlamaz ve hedefi aramak için robotu döndürmez.
@@ -34,27 +34,30 @@ Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidi
 
 ## Yarışma sürümü ve kilitler
 
-**İlk derlemede Main atıcı ve besleyici kilitli.** `RobotConfig.Shooter` içindeki iki hedef tick/s cinsinden ölçülüp `VALIDATED` onaylanana kadar sürüş, intake ve lift kullanılabilir. Yarışmada açık çevrime dönüş yoktur. Eski Timed Shoot Test kaldırıldı.
+**ITOBOT-COMPETITION-003 · Saha kararı NO-GO.** Main sürüşü, intake ve test edilmiş DS3230 ayarları korunur. Atıcı için `RobotConfig.Shooter` içindeki iki tick/s hedefi ve `VALIDATED`, RT beslemesi için ayrıca `RobotConfig.Vision.TELEOP_FEED_VERIFIED` ve ölçülen menzil gerekir. Eksik hedefte açık çevrime geçilmez. Kamera veya ittifak yoksa RT yalnız intake çalıştırır. Test TeleOp atıcı ve besleyiciyi daima kapalı tutar. Ön ToF koruması sensörler ve eşikler doğrulanana kadar kapalıdır.
 
 | Driver Station adı | Gamepad 1 ve başlangıç koşulu |
 |---|---|
-| ITOBOT: Shooter RPM Tuning | Boş mekanizma. Önce tümünü bırakın. LB+RB ile birlikte X düşük güç kontrolü, A referans, Y yapılandırılan hız. Basılı tutun. B veya bırakma durdurur. |
+| ITOBOT: Shooter RPM Tuning | Boş mekanizma. Tümünü bırakın. LB+RB+X önce sol, bırakıp tekrar LB+RB+X sağ kanal. İkisi geçince LB+RB+A referans veya LB+RB+Y hız denemesi. B ya da bırakma durdurur. |
 | ITOBOT: Drive Encoder Diagnostic | Tekerlekler havada. LB+RB ile X sol ön, Y sağ ön, A sol arka, B sağ arka. Her deneme arasında bırakın. |
+| ITOBOT Diag: Vision | START sonrası D-pad sol RED, sağ BLUE. Ham gözlem ve seçilen CELL ayrı gösterilir. |
 | ITOBOT: Auto Preload | RED, önceden elle hizalı, sabit. Menzil, ofset, besleme süresi ve atıcı onayı gerekir. |
 | ITOBOT: Path Test | Seçilen tek etap. INIT ekranındaki başlangıç pozuna yerleştirin. |
 | ITOBOT: Flower Maneuver Test | P2 başlangıcı. Atıcı kapalı. Lift ve intake çalışabilir. |
 | ITOBOT: Auto Competition | Yalnızca doğrulanmış RED profili. START görevi başlatır. STOP her aşamada motorları durdurur. |
 
-Otonom girişleri listelenir ancak varsayılan yapılandırmada START hareket başlatmaz. `auto/Calibration.java` ölçümleri ve doğrulama anahtarlarını içerir. İlk profil `IMU_VISION_TIMED` ve hareket tablosu boştur. Hedef profil `DRIVE_ENCODER_IMU_VISION`. Profil çalışma sırasında değişmez. [Ölçüm, rota ve kabul sırası](docs/HARDWARE.md#competition-acceptance).
+Otonom girişleri listelenir ancak varsayılan yapılandırmada START hareket başlatmaz. `auto/Calibration.java` ölçümleri ve doğrulama anahtarlarını içerir. İlk profil `IMU_VISION_TIMED` ve hareket tablosu boştur. Hedef profil `DRIVE_ENCODER_IMU_VISION`. Zamanlı profil yalnız tanılama içindir. RED yarışma görevi enkoder ve IMU gerektirir. Yedi etap korunur. P3 yerel toplama hareketidir. Geri çıkıp açıklık doğrulanınca P4 başlar. P5 atlama seçeneği kapalıdır. Her atış penceresinde en fazla dört besleme denemesi yapılır. Sensörsüz envanter bilinmez. Yazılımın 29 saniyelik sınırına ek olarak Driver Station AUTO sayacı 30 saniyeye ayarlanmalıdır. [Ölçüm, rota ve kabul sırası](docs/HARDWARE.md#competition-acceptance).
+
+İlk çalıştırmada Gradle bağımlılıklarını indirmek için tam testi önce çalıştırın. İzole betik önbellekteki RobotCore, JUnit ve Hamcrest paketleriyle çevrimdışı derleme yapar.
 
 ```sh
-./scripts/test-servo-isolated.sh
 ./gradlew :TeamCode:testDebugUnitTest
+./scripts/test-servo-isolated.sh
 ./gradlew :TeamCode:assembleDebug
 git diff --check
 ```
 
-Yalnızca doğru cihazı doğruladıktan sonra elle yükleme komutu `adb install -r TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`.
+Yetkili yüklemede `adb devices -l` çıktısından Robot Controller seri numarasını doğrulayın. Driver Station’a bu APK yüklenmez. Depo kökünden `adb -s ROBOT_CONTROLLER_SERIAL install -r TeamCode/build/outputs/apk/debug/TeamCode-debug.apk` çalıştırılır. İmza uyuşmazlığında kurulumu durdurun.
 
 ## FTC SDK notice
 

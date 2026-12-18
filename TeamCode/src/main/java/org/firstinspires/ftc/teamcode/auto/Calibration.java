@@ -32,7 +32,8 @@ final class Calibration {
     double massKg = NaN, forwardIps = NaN, lateralIps = NaN, forwardDecel = NaN, lateralDecel = NaN;
     double aimOffsetRad = NaN, minRangeMeters = NaN, maxRangeMeters = NaN;
     double connectionIn = NaN, connectionRad = NaN, clearanceIn = NaN, amplitudeIn = NaN;
-    long deployMs, retractMs, feedMs, parkMs, remainingCycleMs;
+    // pulseMs is a single measured index, gapMs the minimum mechanical re-arm delay.
+    long deployMs, retractMs, pulseMs, gapMs, parkMs, remainingCycleMs;
     // Diagnostic limits, not measured constants.
     long deadline = 29000;
     double positionTolerance = .35,
@@ -66,11 +67,27 @@ final class Calibration {
         return v > 0 && Double.isFinite(v);
     }
 
+    boolean mayArm(
+            Mission.Mode mode,
+            boolean shooterApproved,
+            boolean liftApproved,
+            boolean intakeEnabled) {
+        return permitted(mode)
+                && (mode == Mission.Mode.PATH || intakeEnabled)
+                && (mode != Mission.Mode.COMPETITION && mode != Mission.Mode.PRELOAD
+                        || shooterApproved)
+                && (mode != Mission.Mode.COMPETITION && mode != Mission.Mode.FLOWER
+                        || liftApproved);
+    }
+
     boolean permitted(Mission.Mode mode) {
-        if (deadline <= 0
-                || deadline >= 30000
+        if (mode == null
+                || profile == null
+                || deadline <= 0
+                || deadline > 29000
                 || !positive(positionTolerance)
                 || !positive(headingTolerance)
+                || headingTolerance >= Math.PI / 2
                 || !positive(pathPower)
                 || pathPower > 1) return false;
         if (mode == Mission.Mode.COMPETITION || mode == Mission.Mode.PRELOAD) {
@@ -79,21 +96,28 @@ final class Calibration {
                     || !positive(minRangeMeters)
                     || !positive(maxRangeMeters)
                     || maxRangeMeters <= minRangeMeters
-                    || feedMs <= 0
-                    || feedMs > 6000) return false;
+                    || Math.abs(aimOffsetRad) >= Math.PI / 2
+                    || pulseMs <= 0
+                    || pulseMs >= FIRST.limit
+                    || gapMs <= 0
+                    || gapMs >= FIRST.limit
+                    || shotWindowMs() >= Math.min(deadline, FIRST.limit)) return false;
             if (mode == Mission.Mode.PRELOAD) return true;
         }
         if (mode == Mission.Mode.PATH
                 && (!pathTestApproved
+                        || testPath == null
                         || testPath.owner != Mission.Owner.PATH_FOLLOWER
                         || directP6 && testPath == P5)) return false;
         if (mode == Mission.Mode.COMPETITION
-                && (!redCompetitionApproved
+                && (!encoder()
+                        || !redCompetitionApproved
+                        || !pathTestApproved
                         || !parkingVerified
                         || parkMs <= 0
-                        || parkMs > PARK.limit
-                        || remainingCycleMs <= parkMs
-                        || remainingCycleMs >= deadline
+                        || parkMs >= PARK.limit
+                        || remainingCycleMs <= parkMs + deployMs + retractMs + shotWindowMs()
+                        || remainingCycleMs >= deadline - shotWindowMs()
                         || (directP6 && !directVerified))) return false;
         if (mode != Mission.Mode.PATH
                 && (!flowerTestApproved
@@ -122,13 +146,17 @@ final class Calibration {
                             || !positive(-forwardDecel)
                             || !positive(-lateralDecel)
                             || !positive(connectionIn)
-                            || !positive(connectionRad))) return false;
+                            || !positive(connectionRad)
+                            || connectionRad >= Math.PI / 2)) return false;
             return mode == Mission.Mode.PATH
                     || positive(clearanceIn)
-                            && clearanceIn <= Route.RED[2].distanceFrom(Route.RED[3])
+                            && clearanceIn <= Route.RED[2].getX() - Route.RED[3].getX()
+                            && positionTolerance < clearanceIn
+                            && positionTolerance
+                                    >= Math.abs(Route.RED[2].getY() - Route.RED[3].getY())
                             && (cycles == 0
                                     || positive(amplitudeIn)
-                                            && amplitudeIn <= .02 / Route.IN
+                                            && amplitudeIn + positionTolerance <= .02 / Route.IN
                                             && amplitudeIn > positionTolerance);
         }
         if (!timedVerified) return false;
@@ -159,11 +187,19 @@ final class Calibration {
         return true;
     }
 
+    long shotWindowMs() {
+        return Mission.MAX_POLLEN * pulseMs
+                + (Mission.MAX_POLLEN - 1) * Math.max(gapMs, ShotLock.SETTLE_MS)
+                + ShotLock.SETTLE_MS;
+    }
+
     FollowerConstants follower() {
         return new FollowerConstants()
                 .mass(massKg)
                 .forwardZeroPowerAcceleration(forwardDecel)
                 .lateralZeroPowerAcceleration(lateralDecel)
+                // No automatic success on a stationary intermediate point. Mission owns timeouts.
+                .stuckVelocity(0)
                 .automaticHoldEnd(false);
     }
 }

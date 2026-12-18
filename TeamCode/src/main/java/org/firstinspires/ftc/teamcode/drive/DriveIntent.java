@@ -2,7 +2,7 @@ package org.firstinspires.ftc.teamcode.drive;
 
 import org.firstinspires.ftc.teamcode.util.MathUtil;
 
-/** Unitless driver or controller demand: strafe right, forward, counter-clockwise rotation. */
+/** Unitless driver or controller demand: strafe right, forward, clockwise rotation. */
 public final class DriveIntent {
     public static final DriveIntent STOP = new DriveIntent(0.0, 0.0, 0.0);
 

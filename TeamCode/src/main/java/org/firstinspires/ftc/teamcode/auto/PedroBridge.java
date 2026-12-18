@@ -79,11 +79,22 @@ final class PedroBridge extends Drivetrain implements Localizer {
         double clockwise = -axis.dot(turn);
         if (!Double.isFinite(right + forward + clockwise))
             throw new IllegalStateException("Invalid path command");
-        return new double[] {right, forward, clockwise};
+        // Preserve the vector ratios before DriveIntent clamps individual axes.
+        double scale =
+                Math.max(
+                        1,
+                        Math.max(
+                                Math.abs(right), Math.max(Math.abs(forward), Math.abs(clockwise))));
+        WheelSpeeds w =
+                mixer.toWheelSpeeds(
+                        new DriveIntent(right / scale, forward / scale, clockwise / scale));
+        return new double[] {w.frontLeft, w.frontRight, w.rearLeft, w.rearRight};
     }
 
     public void runDrive(double[] d) {
-        WheelSpeeds w = mixer.toWheelSpeeds(new DriveIntent(d[0], d[1], d[2]));
+        if (d.length != 4 || !Double.isFinite(d[0] + d[1] + d[2] + d[3]))
+            throw new IllegalArgumentException("Invalid wheel demands");
+        WheelSpeeds w = new WheelSpeeds(d[0], d[1], d[2], d[3]);
         double k =
                 Math.min(
                         1,

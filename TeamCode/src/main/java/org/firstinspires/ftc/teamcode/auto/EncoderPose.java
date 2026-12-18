@@ -58,6 +58,7 @@ public final class EncoderPose implements Localizer {
             }
             double f = 0, s = 0;
             for (int i = 0; i < 4; i++) {
+                // int subtraction intentionally preserves rollover of the SDK's signed counter.
                 double delta = ticks[i] - last[i];
                 if (Math.abs(delta) > maxTicks * dt + 2) {
                     valid = false;
@@ -71,6 +72,10 @@ public final class EncoderPose implements Localizer {
             vx = dx / dt;
             vy = dy / dt;
             omega = dh / dt;
+            if (!Double.isFinite(dx + dy + vx + vy + omega)) {
+                valid = false;
+                return;
+            }
             total += dh;
             pose = new Pose2d(pose.xMeters + dx, pose.yMeters + dy, pose.headingRadians + dh);
         }

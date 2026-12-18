@@ -14,7 +14,9 @@ public final class ShooterTuning extends OpMode {
     private ShooterSubsystem shooter;
     private boolean released, running, closed, checking, verified;
     private long start, window, lastSample;
-    private int lp, rp, n;
+    private int lp, rp, n, passed;
+    private long lastWindowSample;
+    private double minVolts;
     private double sumL, sumR, minL, minR, maxL, maxR, peakL, peakR, volts;
     private String result = "No measurement";
 
@@ -47,10 +49,21 @@ public final class ShooterTuning extends OpMode {
                 && (verified || gamepad1.x)
                 && shooter.gate.fault.isEmpty()) {
             checking = gamepad1.x;
-            if (checking) verified = false;
+            if (checking) {
+                if (passed == 2) passed = 0;
+                verified = false;
+            }
             released = false;
             closed = gamepad1.y;
-            volts = ShooterSubsystem.voltage(hardwareMap);
+            if (closed && (!SpeedGate.validTarget(LEFT_TPS) || !SpeedGate.validTarget(RIGHT_TPS))) {
+                result = "Set both trial targets in ticks/s before Y";
+                return;
+            }
+            minVolts = volts = ShooterSubsystem.voltage(hardwareMap);
+            if (!Double.isFinite(volts)) {
+                result = "Missing battery reading";
+                return;
+            }
             start = lastSample = now;
             peakL = peakR = 0;
             n = 0;
@@ -65,8 +78,8 @@ public final class ShooterTuning extends OpMode {
             } else {
                 l.setMode(RUN_WITHOUT_ENCODER);
                 r.setMode(RUN_WITHOUT_ENCODER);
-                l.setPower(checking ? .15 : POWER);
-                r.setPower(checking ? .15 : POWER);
+                l.setPower(checking ? (passed == 0 ? .15 : 0) : POWER);
+                r.setPower(checking ? (passed == 1 ? .15 : 0) : POWER);
             }
         }
         if (running
@@ -75,8 +88,30 @@ public final class ShooterTuning extends OpMode {
                         || !(checking ? gamepad1.x : closed ? gamepad1.y : gamepad1.a)
                         || gamepad1.b
                         || now - start >= 10000)) stopRun();
+        // Remove power before checking the pulse outcome. Read velocity before braking.
         double a = l.getVelocity(), b = r.getVelocity();
+        if (running && checking && now - start >= RESPONSE_MS) {
+            stopRun();
+            int dl = l.getCurrentPosition() - lp, dr = r.getCurrentPosition() - rp;
+            if (pulsePassed(passed, dl, dr, a, b)) {
+                verified = ++passed == 2;
+                result =
+                        verified
+                                ? "Both passed. Confirm directions."
+                                : "Left passed. Release, X for right.";
+            } else {
+                result = "Check direction/crossed channels. Repeat X from left.";
+                passed = 0;
+            }
+        }
         if (running) {
+            double v = ShooterSubsystem.voltage(hardwareMap);
+            if (!Double.isFinite(v)) {
+                result = "Voltage feedback lost";
+                stopRun();
+                return;
+            }
+            minVolts = Math.min(minVolts, v);
             if (closed) {
                 shooter.update();
                 if (!shooter.gate.fault.isEmpty()) {
@@ -96,17 +131,20 @@ public final class ShooterTuning extends OpMode {
                     verified = false;
                     result = "Check encoders";
                     stopRun();
-                } else if (checking) {
-                    verified = true;
-                    result = "Positive feedback. Confirm physical directions.";
-                    stopRun();
                 }
                 lp = x;
                 rp = y;
                 lastSample = now;
             }
             if (a == 0 || b == 0) n = 0;
-            if (running && now - start >= 1500 && a > 0 && b > 0) {
+            if (running
+                    && !checking
+                    && now - start >= 1500
+                    && a > 0
+                    && b > 0
+                    && now - lastWindowSample >= 20) {
+                if (now - lastWindowSample >= RESPONSE_MS) n = 0;
+                lastWindowSample = now;
                 if (n == 0) {
                     window = now;
                     minL = maxL = a;
@@ -137,8 +175,14 @@ public final class ShooterTuning extends OpMode {
         }
         telemetry.addLine(
                 "Unload. Release all. Hold both bumpers + X pulse, A baseline or Y trial. B"
-                    + " stops.");
-        telemetry.addData("Start V / active", "%.2f / %b", volts, running);
+                        + " stops.");
+        telemetry.addData("X test", passed == 1 ? "RIGHT" : "LEFT");
+        telemetry.addData("Start / min V / active", "%.2f / %.2f / %b", volts, minVolts, running);
+        telemetry.addData(
+                "Flywheel RPM (NaN = unknown gearing)",
+                "%.1f / %.1f",
+                SpeedGate.flywheelRpm(a, LEFT_TICKS_PER_FLYWHEEL_REV),
+                SpeedGate.flywheelRpm(b, RIGHT_TICKS_PER_FLYWHEEL_REV));
         telemetry.addData(
                 "L/R motors",
                 "%s %s / %s %s",
@@ -152,6 +196,14 @@ public final class ShooterTuning extends OpMode {
         telemetry.addData("Window", result);
         if (closed) shooter.show(telemetry);
         else shooter.showController(telemetry);
+    }
+
+    static boolean pulsePassed(int channel, int dl, int dr, double l, double r) {
+        return Double.isFinite(l)
+                && Double.isFinite(r)
+                && (channel == 0
+                        ? dl > 0 && dr == 0 && l > 0 && r == 0
+                        : channel == 1 && dr > 0 && dl == 0 && r > 0 && l == 0);
     }
 
     private void stopRun() {

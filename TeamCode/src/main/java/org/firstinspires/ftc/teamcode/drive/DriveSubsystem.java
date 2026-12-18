@@ -10,6 +10,9 @@ public final class DriveSubsystem {
     private final DriveInputProcessor inputProcessor;
     private final HeadingController headingController;
     private final double manualRotationThreshold;
+    private boolean stationaryCommand;
+
+    public boolean stationaryCommand() { return stationaryCommand; }
 
     public DriveSubsystem(MecanumDrive drive, HeadingSource headingSource, DriveInputProcessor inputProcessor,
                           HeadingController headingController, double manualRotationThreshold) {
@@ -39,8 +42,10 @@ public final class DriveSubsystem {
         } else if (Math.abs(intent.rotation) > manualRotationThreshold || !headingHoldEnabled) {
             headingController.captureCurrentHeading(heading);
         } else {
-            intent = intent.withRotation(headingController.calculate(heading));
+            // IMU/controller use CCW positive, while the mixer turns clockwise positive.
+            intent = intent.withRotation(-headingController.calculate(heading));
         }
+        stationaryCommand = intent.forward == 0 && intent.strafe == 0 && intent.rotation == 0;
         drive.drive(fieldCentric ? FieldCentricTransform.toRobotCentric(intent, heading) : intent);
     }
 

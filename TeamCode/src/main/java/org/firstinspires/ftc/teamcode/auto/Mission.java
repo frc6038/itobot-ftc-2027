@@ -5,6 +5,10 @@ import static org.firstinspires.ftc.teamcode.auto.Mission.Stage.*;
 
 /** One transition per tick. The caller releases the old owner and consumes entry once. */
 final class Mission {
+    // G407 limits CONTROL, not just storage. A pulse is never evidence that a ball left.
+    static final int MAX_POLLEN = 4;
+    static final long COLLECTION_MS = 3000;
+
     enum Mode {
         PRELOAD,
         PATH,
@@ -52,10 +56,11 @@ final class Mission {
     final Mode mode;
     Stage stage = DONE;
     String reason = "";
-    long entered, elapsed, feedTime, collectionStart;
-    private long previous;
-    int cycles;
-    boolean feed, request, entry;
+    long entered, elapsed, collectionStart;
+    private long previous, pulseStart, nextPulse;
+    int cycles, attempts, interrupted;
+    boolean feed, entry;
+    boolean inventoryUnknown;
 
     Mission(Calibration c, Mode mode) {
         config = c;
@@ -67,6 +72,7 @@ final class Mission {
             abort("Unverified configuration");
             return;
         }
+        inventoryUnknown = mode == Mode.FLOWER || mode == Mode.PATH;
         enter(
                 mode == Mode.PRELOAD
                         ? FIRST
@@ -77,14 +83,48 @@ final class Mission {
         stage = next;
         entered = elapsed;
         entry = true;
-        request = feed = false;
-        feedTime = 0;
+        feed = false;
+        if (stage == FIRST || stage == SECOND) {
+            attempts = 0;
+            nextPulse = elapsed;
+        }
         if (stage == APPROACH) collectionStart = elapsed;
     }
 
     void abort(String why) {
         reason = why;
         enter(DONE);
+    }
+
+    // A partially issued pulse consumes a slot. Never retry a possibly ejected ball.
+    void interruptFeed(long ms) {
+        if (feed) {
+            feed = false;
+            interrupted++;
+            nextPulse = ms + config.gapMs;
+        }
+    }
+
+    private void shoot(boolean valid) {
+        if (feed) {
+            if (elapsed - pulseStart >= config.pulseMs) {
+                feed = false;
+                nextPulse = elapsed + config.gapMs;
+            } else if (!valid) interruptFeed(elapsed);
+            if (feed) return;
+        }
+        if (attempts == MAX_POLLEN) {
+            if (stage == SECOND) enter(PARK);
+            else if (mode == Mode.PRELOAD) enter(DONE);
+            else if (!config.capacityLimited || remaining() < config.remainingCycleMs)
+                abort("Cycle skipped: capacity or time");
+            else enter(P2);
+        } else if (valid && elapsed >= nextPulse) {
+            attempts++;
+            inventoryUnknown = true;
+            pulseStart = elapsed;
+            feed = true;
+        }
     }
 
     boolean intake() {
@@ -116,7 +156,6 @@ final class Mission {
             abort("Deadline/clock");
             return;
         }
-        if (feed) feedTime += ms - previous;
         previous = ms;
         if (stage == SECOND && remaining() <= config.parkMs) {
             enter(PARK);
@@ -127,7 +166,9 @@ final class Mission {
             else abort("Timeout " + stage);
             return;
         }
-        if ((stage == LEFT || stage == RIGHT || stage == CENTER) && ms - collectionStart >= 3000) {
+        if ((stage == LEFT || stage == RIGHT || stage == CENTER)
+                && (ms - collectionStart >= COLLECTION_MS
+                        || remaining() <= config.parkMs + RETREAT.limit + config.retractMs)) {
             if (config.encoder()) enter(RETREAT);
             else abort("Timed collection interrupted");
             return;
@@ -142,15 +183,7 @@ final class Mission {
                 break;
             case FIRST:
             case SECOND:
-                request = aligned;
-                feed = aligned && ready;
-                if (feedTime >= config.feedMs) {
-                    if (stage == SECOND) enter(PARK);
-                    else if (mode == Mode.PRELOAD
-                            || remaining() < config.remainingCycleMs
-                            || !config.capacityLimited) enter(DONE);
-                    else enter(P2);
-                }
+                shoot(aligned && ready);
                 break;
             case P2:
                 if (arrived) enter(FACE);
@@ -164,7 +197,11 @@ final class Mission {
             case APPROACH:
                 if (arrived)
                     enter(
-                            config.cycles == 0 || remaining() <= config.parkMs + 3000
+                            config.cycles == 0
+                                            || remaining()
+                                                    <= config.parkMs
+                                                            + RETREAT.limit
+                                                            + config.retractMs
                                     ? RETREAT
                                     : LEFT);
                 break;
@@ -178,7 +215,10 @@ final class Mission {
                 if (arrived) enter(++cycles >= config.cycles ? RETREAT : LEFT);
                 break;
             case RETREAT:
-                if (arrived) enter(RETRACT);
+                if (arrived) {
+                    if (config.encoder()) enter(RETRACT);
+                    else abort("Timed retreat: verify clearance manually, lift held");
+                }
                 break;
             case RETRACT:
                 if (age() >= config.retractMs) enter(mode == Mode.FLOWER ? DONE : P4);

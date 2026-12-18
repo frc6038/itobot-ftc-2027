@@ -7,6 +7,7 @@ import static org.firstinspires.ftc.teamcode.math.AngleMath.normalizeRadians;
 
 import com.pedropathing.follower.Follower;
 import com.pedropathing.geometry.Pose;
+import com.pedropathing.paths.Path;
 
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.drive.*;
@@ -19,7 +20,10 @@ final class Navigation {
     private final Follower follower;
     private final MecanumKinematics mixer = new MecanumKinematics();
     private final long[] moved = new long[4];
+    private final long[] correctDirection = new long[4];
     private int[] previous;
+    private boolean sampled;
+    private Mission.Stage active = DONE;
     private long last, since = -1, timedStart = -1;
     private double initialYaw, previousYaw, rate, entryHeading;
     double heading, progress;
@@ -55,11 +59,13 @@ final class Navigation {
     }
 
     void sample(long ns, double yaw, int[] ticks) {
+        if (!fault.isEmpty()) return;
         if (!Double.isFinite(yaw)) {
             fault = "IMU";
             return;
         }
-        if (last == 0) {
+        if (!sampled) {
+            sampled = true;
             initialYaw = yaw;
             previousYaw = yaw;
         } else {
@@ -83,9 +89,13 @@ final class Navigation {
         for (int i = 0; i < 4; i++) {
             if (previous == null || ticks[i] != previous[i] || Math.abs(demand[i]) < .05)
                 moved[i] = ns;
+            if (previous == null
+                    || Math.abs(demand[i]) < .05
+                    || (ticks[i] - previous[i]) * demand[i] >= 0) correctDirection[i] = ns;
             if (ns - moved[i] > 400000000L) fault = "Encoder stopped " + i;
+            else if (ns - correctDirection[i] > 400000000L) fault = "Encoder reversed " + i;
         }
-        previous = ticks;
+        previous = ticks.clone();
         actual = bridge.getPose();
         heading = actual.getHeading();
     }
@@ -101,16 +111,24 @@ final class Navigation {
                         <= c.connectionRad;
     }
 
-    void enter(Mission.Stage s) {
+    void release() {
+        active = DONE;
         output = WheelSpeeds.STOP;
+        if (follower != null) follower.breakFollowing();
+    }
+
+    void enter(Mission.Stage s) {
+        release();
+        active = s;
         since = -1;
         progress = 0;
         timedStart = -1;
-        if (follower != null) {
-            follower.breakFollowing();
-            follower.updatePose();
+        if (follower != null) follower.updatePose();
+        if (s.owner != PATH_FOLLOWER || !fault.isEmpty()) return;
+        if (!sampled || odom != null && (actual == null || follower == null)) {
+            fault = "No path localizer/follower";
+            return;
         }
-        if (s.owner != PATH_FOLLOWER) return;
         int i = s.path;
         Pose from = startFor(i, c.directP6);
         if (odom != null) {
@@ -118,7 +136,13 @@ final class Navigation {
                 fault = "Unsafe connection to " + s;
                 return;
             }
-            follower.followPath(path(i, actual), false);
+            Path leg = path(i, actual);
+            // Core 2.1.2 also releases isBusy on wall-clock timeout. Leave only the
+            // monotonic Mission timeout and require both parametric and physical arrival.
+            leg.setTimeoutConstraint(Double.POSITIVE_INFINITY);
+            leg.setTranslationalConstraint(c.positionTolerance);
+            leg.setHeadingConstraint(c.headingTolerance);
+            follower.followPath(leg, false);
         } else if (Math.abs(normalizeRadians(heading - from.getHeading())) > c.headingTolerance) {
             fault = "Timed start heading " + s;
         }
@@ -138,17 +162,32 @@ final class Navigation {
         return since >= 0 && ms - since >= 150;
     }
 
+    private boolean clearToRetract() {
+        return actual.getX() >= RED[3].getX() + c.clearanceIn
+                && Math.abs(RED[2].getX() - actual.getX()) <= c.positionTolerance
+                && Math.abs(RED[3].getY() - actual.getY())
+                        <= c.positionTolerance + (c.cycles > 0 ? c.amplitudeIn : 0);
+    }
+
     boolean compute(Mission.Stage s, long age, double turn, boolean stationary) {
         output = WheelSpeeds.STOP;
         if (!fault.isEmpty()) return false;
+        if (active != s || !sampled || age < 0) {
+            fault = "Invalid drive owner or time";
+            return false;
+        }
         if (s.owner == VISION_ALIGNMENT) {
             if (!stationary) output = mixer.toWheelSpeeds(new DriveIntent(0, 0, turn));
             return false;
         }
         if (s.owner == IDLE) {
             if (s == DEPLOY || s == RETRACT) {
-                if (!still() || Math.abs(normalizeRadians(Math.PI - heading)) > c.headingTolerance)
-                    fault = "Movement during lift";
+                if (!still()
+                        || Math.abs(normalizeRadians(Math.PI - heading)) > c.headingTolerance
+                        || actual != null
+                                && (s == DEPLOY
+                                        ? actual.distanceFrom(RED[2]) > c.positionTolerance
+                                        : !clearToRetract())) fault = "Movement during lift";
             }
             return false;
         }
@@ -186,12 +225,16 @@ final class Navigation {
                 progress = follower.getPathCompletion();
                 output = bridge.output;
             }
-            return settle(
-                    age,
-                    !follower.isBusy()
-                            && actual.distanceFrom(RED[s.path]) <= c.positionTolerance
-                            && facing
-                            && still());
+            if (follower.isBusy()) return false;
+            output = WheelSpeeds.STOP;
+            if (!follower.atParametricEnd()
+                    || !Double.isFinite(progress)
+                    || actual.distanceFrom(RED[s.path]) > c.positionTolerance
+                    || !facing) {
+                fault = "Incomplete Pedro path " + s;
+                return false;
+            }
+            return settle(age, still());
         }
         // Heading pi: positive strafe is +field Y. No turn command with deployed linkage.
         double dx = RED[3].getX() - actual.getX();
@@ -212,7 +255,7 @@ final class Navigation {
                 fault = "Approach overshoot";
                 return false;
             }
-            inside = s == APPROACH ? Math.abs(dx) <= c.positionTolerance : -dx >= c.clearanceIn;
+            inside = s == APPROACH ? Math.abs(dx) <= c.positionTolerance : clearToRetract();
             if (!inside) forward = s == APPROACH ? c.approach : -c.approach;
         } else {
             if (Math.abs(dx) > c.positionTolerance

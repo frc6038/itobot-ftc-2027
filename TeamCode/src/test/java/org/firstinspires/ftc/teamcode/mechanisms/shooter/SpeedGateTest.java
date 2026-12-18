@@ -73,4 +73,37 @@ public class SpeedGateTest {
         for (int ms = 100; ms <= 4100; ms += 100) sample(ms, 1000, 900);
         assertTrue(gate.fault.contains("Tracking"));
     }
+
+    @Test
+    public void feedbackGapAndPositionReversalCutAnAlreadyReadyFeeder() {
+        for (boolean reversed : new boolean[] {false, true}) {
+            SpeedGate s = new SpeedGate(1000, 1200);
+            s.start(0, 0, 0);
+            s.sample(20, 1000, 1200, 20, 24);
+            s.sample(220, 1000, 1200, 220, 264);
+            assertTrue(s.permit(true));
+            s.sample(reversed ? 240 : 720, 1000, 1200, 240, reversed ? 263 : 864);
+            assertFalse(s.permit(true));
+            assertFalse(s.fault.isEmpty());
+            s.start(1000, 0, 0);
+            assertFalse(s.permit(true));
+        }
+    }
+
+    @Test
+    public void unknownGearingCannotReportFabricatedRpm() {
+        assertTrue(Double.isNaN(SpeedGate.flywheelRpm(1000, Double.NaN)));
+        assertEquals(600, SpeedGate.flywheelRpm(1000, 100), 1e-9);
+        for (double t : new double[] {0, .49, -1, Double.NaN, 32768})
+            assertFalse(SpeedGate.validTarget(t));
+    }
+
+    @Test
+    public void tuningPulsesRejectCrossedOrMissingChannels() {
+        assertTrue(ShooterTuning.pulsePassed(0, 20, 0, 30, 0));
+        assertTrue(ShooterTuning.pulsePassed(1, 0, 20, 0, 30));
+        assertFalse(ShooterTuning.pulsePassed(1, 20, 0, 30, 0));
+        assertFalse(ShooterTuning.pulsePassed(0, 20, 20, 30, 30));
+        assertFalse(ShooterTuning.pulsePassed(1, 0, 0, 0, 30));
+    }
 }

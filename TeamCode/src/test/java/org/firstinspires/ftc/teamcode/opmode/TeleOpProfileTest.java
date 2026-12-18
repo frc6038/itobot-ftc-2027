@@ -29,16 +29,14 @@ public final class TeleOpProfileTest {
 
     @Test
     public void testProfileNeverCommandsShooterOrFeederPowerEvenWithRtRequest() {
-        for (double configuredPower : new double[] {0.0, 0.5, 0.95, 1.0}) {
-            assertEquals(0.0, TeleOpProfile.TEST.shooterPower(configuredPower), 0.0);
-        }
+        assertFalse(TeleOpProfile.TEST.shooterEnabled());
         assertEquals(0.0, TeleOpProfile.TEST.feederPower(false), 0.0);
         assertEquals(0.0, TeleOpProfile.TEST.feederPower(true), 0.0);
     }
 
     @Test
     public void competitionProfilePreservesShooterAndRtFeederCommands() {
-        assertEquals(0.95, TeleOpProfile.COMPETITION.shooterPower(0.95), 0.0);
+        assertTrue(TeleOpProfile.COMPETITION.shooterEnabled());
         assertEquals(0.0, TeleOpProfile.COMPETITION.feederPower(false), 0.0);
         assertEquals(1.0, TeleOpProfile.COMPETITION.feederPower(true), 0.0);
     }

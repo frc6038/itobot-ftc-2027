@@ -43,6 +43,9 @@ public final class RobotConfig {
         public static final double POWER = 0.95;
         // Baseline POWER is for unloaded diagnostics only. Promote measured pairs explicitly.
         public static final double LEFT_TPS = Double.NaN, RIGHT_TPS = Double.NaN;
+        // Optional effective counts per flywheel turn, including all gear/belt stages.
+        public static final double LEFT_TICKS_PER_FLYWHEEL_REV = Double.NaN;
+        public static final double RIGHT_TICKS_PER_FLYWHEEL_REV = Double.NaN;
         public static final boolean VALIDATED = false;
         public static final double TOLERANCE = .03, RECOVERY = .05;
         public static final long SETTLE_MS = 200, RESPONSE_MS = 500, TRACKING_MS = 4000;
@@ -106,11 +109,15 @@ public final class RobotConfig {
         public static final double AIM_MAX_TURN = 0.60;
         public static final double AIM_TOLERANCE_RADIANS = Math.toRadians(2.5);
         public static final double AIM_BEARING_OFFSET_RADIANS = 0.0;
+        // Manual trigger requests also require a measured, valid shooting window.
+        public static final boolean TELEOP_FEED_VERIFIED = false;
+        public static final double MIN_RANGE_METERS = Double.NaN, MAX_RANGE_METERS = Double.NaN;
         // Assist fails safe if the observation is older than this; tune with camera FPS.
         public static final long MAX_TARGET_AGE_NANOS = 100_000_000L;
     }
 
     public static final class Safety {
+        public static final boolean FRONT_TOF_VERIFIED = false;
         public static final String FRONT_LEFT_TOF_NAME = "frontLeftTof";
         public static final String FRONT_RIGHT_TOF_NAME = "frontRightTof";
         // Placeholders requiring field validation; values are intentionally visible rather than hidden.

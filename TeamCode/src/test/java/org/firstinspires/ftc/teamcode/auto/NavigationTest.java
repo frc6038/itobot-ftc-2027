@@ -58,11 +58,14 @@ public class NavigationTest {
         Navigation n = new Navigation(c, Mission.Mode.FLOWER);
         n.sample(1000000, 0, new int[4]);
         n.sample(101000000, Math.PI - RED[2].getHeading(), new int[] {1, -1, 1, -1});
+        n.enter(APPROACH);
         n.compute(APPROACH, 100, 0, false);
         assertEquals(c.approach, n.output.frontLeft, 0);
         n.sample(201000000, Math.PI - RED[2].getHeading(), new int[] {150, 148, 150, 148});
+        n.enter(LEFT);
         n.compute(LEFT, 0, 0, false);
         assertEquals(-c.strafe, n.output.frontLeft, 0);
+        n.enter(RETREAT);
         n.compute(RETREAT, 0, 0, false);
         assertEquals(-c.approach, n.output.frontLeft, 0);
         assertEquals(n.output.frontLeft, n.output.frontRight, 0);
@@ -94,21 +97,25 @@ public class NavigationTest {
     public void arrivalNeedsMeasuredPositionHeadingAndSettling() {
         Navigation n = new Navigation(c, Mission.Mode.PATH);
         n.sample(1, 0, new int[4]);
-        // No active follower simulates released/finished. Endpoint still has to match.
+        n.enter(P1);
         assertFalse(n.compute(P1, 0, 0, false));
+        // Move to the end with real encoder samples. Never assign n.actual in the test.
+        int[] end = {542, 530, 530, 542};
+        n.sample(200000001, 0, end);
         assertFalse(n.compute(P1, 200, 0, false));
-        n.actual = RED[1];
-        n.heading = 0;
+        assertEquals("", n.fault);
+        n.sample(300000001, 0, end);
         assertFalse(n.compute(P1, 300, 0, false));
-        n.heading = RED[1].getHeading();
-        assertFalse(n.compute(P1, 400, 0, false));
-        assertTrue(n.compute(P1, 550, 0, false));
+        assertFalse(n.compute(P1, 449, 0, false));
+        assertTrue(n.compute(P1, 450, 0, false));
+        assertEquals(0, n.output.frontLeft, 0);
     }
 
     @Test
     public void deployedLiftCannotTurnOrAdvanceOnBadHeading() {
         Navigation n = new Navigation(c, Mission.Mode.FLOWER);
         n.sample(1, 0, new int[4]);
+        n.enter(RETREAT);
         assertFalse(n.compute(RETREAT, 0, 0, false));
         assertFalse(n.fault.isEmpty());
         assertEquals(0, n.output.frontRight, 0);
@@ -139,5 +146,109 @@ public class NavigationTest {
         assertEquals(PARK, m.stage);
         m.tick(200, true, false, false, "");
         assertEquals(DONE, m.stage);
+    }
+
+    @Test
+    public void releaseCannotBeBypassedAndVisionMotionSurvivesPathEntry() {
+        Navigation n = new Navigation(c, Mission.Mode.COMPETITION);
+        n.sample(0, 0, new int[4]);
+        n.enter(P1);
+        n.compute(P1, 0, 0, false);
+        n.sample(200000000, 0, new int[] {542, 530, 530, 542});
+        n.enter(FIRST);
+        n.compute(FIRST, 0, .2, false);
+        n.sample(300000000, -.05, new int[] {560, 528, 528, 560});
+        double x = n.actual.getX(), y = n.actual.getY();
+        assertTrue(n.actual.distanceFrom(RED[1]) > .2);
+        n.enter(P2);
+        assertEquals("", n.fault);
+        assertEquals(x, n.actual.getX(), 0);
+        assertEquals(y, n.actual.getY(), 0);
+        assertEquals(Math.PI / 2 - .05, n.heading, 1e-9);
+        assertFalse(n.compute(FIRST, 10, .4, false));
+        assertTrue(n.fault.contains("owner"));
+        assertSame(org.firstinspires.ftc.teamcode.drive.WheelSpeeds.STOP, n.output);
+    }
+
+    @Test
+    public void invalidSamplesAndClockLatchOff() {
+        for (int[] bad : new int[][] {null, new int[3], new int[] {10000, 0, 0, 0}}) {
+            Navigation n = new Navigation(c, Mission.Mode.PATH);
+            n.sample(0, 0, new int[4]);
+            n.sample(100000000, 0, bad);
+            assertFalse(n.fault.isEmpty());
+        }
+        Navigation n = new Navigation(c, Mission.Mode.PATH);
+        n.sample(0, 0, new int[4]);
+        n.sample(0, 0, new int[4]);
+        assertFalse(n.fault.isEmpty());
+    }
+
+    @Test
+    public void retreatNeedsClearanceAndSettledReturnToP2() {
+        Navigation n = new Navigation(c, Mission.Mode.FLOWER);
+        double yaw = Math.PI - RED[2].getHeading();
+        n.sample(1, 0, new int[4]);
+        n.sample(100000001, yaw, new int[4]);
+        n.enter(APPROACH);
+        n.sample(200000001, yaw, new int[] {149, 149, 149, 149});
+        n.enter(RETREAT);
+        n.sample(300000001, yaw, new int[] {20, 20, 20, 20});
+        assertFalse(n.compute(RETREAT, 100, 0, false));
+        assertEquals(-c.approach, n.output.frontLeft, 0);
+        n.sample(400000001, yaw, new int[4]);
+        assertFalse(n.compute(RETREAT, 200, 0, false));
+        n.sample(500000001, yaw, new int[4]);
+        assertFalse(n.compute(RETREAT, 300, 0, false));
+        n.sample(650000001, yaw, new int[4]);
+        assertTrue(n.compute(RETREAT, 450, 0, false));
+        n.enter(RETRACT);
+        n.sample(750000001, yaw, new int[] {30, 30, 30, 30});
+        n.compute(RETRACT, 100, 0, false);
+        assertTrue(n.fault.contains("lift"));
+    }
+
+    @Test
+    public void sweepOutsideEnvelopeCannotContinue() {
+        Navigation n = new Navigation(c, Mission.Mode.FLOWER);
+        double yaw = Math.PI - RED[2].getHeading();
+        n.sample(1, 0, new int[4]);
+        n.sample(100000001, yaw, new int[4]);
+        n.enter(LEFT);
+        n.sample(200000001, yaw, new int[] {174, 124, 124, 174});
+        assertFalse(n.compute(LEFT, 100, 0, false));
+        assertTrue(n.fault.contains("envelope"));
+        assertEquals(0, n.output.frontRight, 0);
+    }
+
+    @Test
+    public void pedroVectorProjectionUsesFourWheelsCorrectSignAndPowerLimit() {
+        PedroBridge b = new PedroBridge(new EncoderPose(Pose2d.ORIGIN, .001, .001, 1000), 40, 30);
+        b.setMaxPowerScaling(.3);
+        com.pedropathing.math.Vector zero = new com.pedropathing.math.Vector();
+        double[] left =
+                b.calculateDrive(
+                        zero, zero, new com.pedropathing.math.Vector(1, Math.PI), Math.PI / 2);
+        assertEquals(4, left.length);
+        b.runDrive(left);
+        assertEquals(-.3, b.output.frontLeft, 1e-9);
+        assertEquals(.3, b.output.frontRight, 1e-9);
+        b.runDrive(b.calculateDrive(zero, new com.pedropathing.math.Vector(.2, 0), zero, 0));
+        assertEquals(-.2, b.output.frontLeft, 1e-9);
+        assertEquals(.2, b.output.frontRight, 1e-9);
+        b.breakFollowing();
+        assertEquals(0, b.output.rearLeft, 0);
+    }
+
+    @Test
+    public void sustainedReverseFeedbackAndStopRevokeWheelOwnership() {
+        Navigation n = new Navigation(c, Mission.Mode.COMPETITION);
+        n.sample(0, 0, new int[4]);
+        n.enter(FIRST);
+        n.compute(FIRST, 0, .2, false);
+        for (int i = 1; i <= 5; i++) n.sample(i * 100000000L, 0, new int[] {-i, -i, i, -i});
+        assertTrue(n.fault.contains("reversed 0"));
+        n.release();
+        assertEquals(0, n.output.frontLeft, 0);
     }
 }

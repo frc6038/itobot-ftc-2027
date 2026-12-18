@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.opmode;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
+import org.firstinspires.ftc.teamcode.auto.ShotLock;
 import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystem;
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.mechanisms.intake.IntakeSubsystem;
@@ -21,6 +22,9 @@ import org.firstinspires.ftc.teamcode.vision.VisionPortalVisionIO;
 abstract class BaseTeleOp extends OpMode {
     private final TeleOpProfile profile;
     private DriveSubsystem drive;
+    private RevMecanumDriveIO wheels;
+    private RevImuHeadingSource heading;
+    private ShotLock shotLock;
     private IntakeSubsystem intake;
     private DualServoLift lift;
     private String liftStatus;
@@ -37,7 +41,7 @@ abstract class BaseTeleOp extends OpMode {
     @Override
     public void init() {
         intake = null;
-        shooter = new ShooterSubsystem(hardwareMap, profile == TeleOpProfile.TEST);
+        shooter = new ShooterSubsystem(hardwareMap, !profile.shooterEnabled());
         lift = null;
         liftStatus = "Disabled by configuration";
         if (profile.liftEnabled(RobotConfig.Lift.COMPETITION_ENABLED,
@@ -53,8 +57,9 @@ abstract class BaseTeleOp extends OpMode {
                 liftStatus = "Init fault: " + error;
             }
         }
-        RevImuHeadingSource heading = new RevImuHeadingSource(hardwareMap);
-        drive = new DriveSubsystem(new MecanumDrive(new RevMecanumDriveIO(hardwareMap)), heading,
+        heading = new RevImuHeadingSource(hardwareMap);
+        wheels = new RevMecanumDriveIO(hardwareMap);
+        drive = new DriveSubsystem(new MecanumDrive(wheels), heading,
                 new DriveInputProcessor(RobotConfig.Drive.INPUT_DEADBAND, RobotConfig.Drive.CUBIC_WEIGHT),
                 new HeadingController(RobotConfig.Heading.KP, RobotConfig.Heading.MAX_CORRECTION),
                 RobotConfig.Drive.MANUAL_ROTATION_THRESHOLD);
@@ -98,7 +103,11 @@ abstract class BaseTeleOp extends OpMode {
     @Override
     public void start() {
         if (lift != null) lift.startDirect(gamepad1.x, gamepad1.y);
-        if (profile == TeleOpProfile.COMPETITION) shooter.start();
+        if (profile.shooterEnabled()) {
+            shotLock = new ShotLock(alliance, RobotConfig.Vision.AIM_BEARING_OFFSET_RADIANS,
+                    RobotConfig.Vision.MIN_RANGE_METERS, RobotConfig.Vision.MAX_RANGE_METERS);
+            shooter.start();
+        }
     }
 
     @Override
@@ -133,9 +142,22 @@ abstract class BaseTeleOp extends OpMode {
             intake.update(intakeOnly || intakeAndFeed ? 1.0 : 0.0, 0.0);
             telemetry.addData("Intake commanded power", "%.2f", intake.getCommandedPower());
         }
-        shooter.feed(profile.feederPower(intake != null && intakeAndFeed) > 0);
+        boolean request = profile.feederPower(intake != null && intakeAndFeed) > 0;
+        boolean locked = false;
+        if (shotLock != null) {
+            if (request && RobotConfig.Vision.TELEOP_FEED_VERIFIED && shooter.gate.ready) {
+                boolean still = drive.stationaryCommand() && !gamepad1.a && wheels.wheelsStopped()
+                        && heading.settledForShot();
+                locked = shotLock.update(target, System.nanoTime(), still);
+            } else shotLock.reset();
+        }
+        shooter.feed(request && locked);
+        telemetry.addData("RT / confirmed shot lock", "%b / %b", request, locked);
         if (profile == TeleOpProfile.COMPETITION) shooter.show(telemetry);
         showProfileTelemetry();
+        telemetry.addData("Front ToF", !RobotConfig.Safety.FRONT_TOF_VERIFIED ? "OFF"
+                : wheels.forwardUnobserved() ? "No valid reading" : wheels.forwardLimited()
+                        ? "Limited" : "No intervention");
         telemetry.addData("Frame", "robot-centric");
         telemetry.addData("Heading hold", gamepad1.b && !gamepad1.left_bumper);
         telemetry.addData("Alliance", alliance);
@@ -161,8 +183,9 @@ abstract class BaseTeleOp extends OpMode {
             if (!lift.fault().isEmpty()) telemetry.addData("Lift fault", lift.fault());
         }
         telemetry.addData("Shooter/feeder", profile == TeleOpProfile.TEST
-                ? "DISABLED (0 power)" : RobotConfig.Shooter.VALIDATED
-                ? "Velocity interlocked" : "LOCKED - targets not validated");
+                ? "DISABLED (0 power)" : ShooterSubsystem.approved()
+                ? (RobotConfig.Vision.TELEOP_FEED_VERIFIED ? "Velocity + vision interlocked"
+                        : "Velocity only, RT feed locked") : "LOCKED - targets not validated");
     }
 
     @Override

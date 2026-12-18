@@ -12,19 +12,34 @@ public final class RevImuHeadingSource implements HeadingSource {
     private final IMU imu;
     private final boolean initialized;
     private long lastAcquisition, lastChange;
+    private double lastYaw, yawRate = Double.NaN;
+
+    public boolean settledForShot() {
+        return Double.isFinite(checkedHeadingRadians(System.nanoTime()))
+                && Math.abs(yawRate) < Math.toRadians(5);
+    }
 
     /** Reject failed initialization and frozen packets for autonomous use. */
     public double checkedHeadingRadians(long now) {
         if (!initialized) return Double.NaN;
         org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles packet =
                 imu.getRobotYawPitchRollAngles();
+        if (packet == null) return Double.NaN;
         long stamp = packet.getAcquisitionTime();
-        if (stamp <= 0 || stamp < lastAcquisition) return Double.NaN;
+        long afterRead = System.nanoTime();
+        if (stamp <= 0 || stamp < lastAcquisition || stamp > afterRead
+                || afterRead - stamp > 250_000_000L) return Double.NaN;
+        double yaw = packet.getYaw(AngleUnit.RADIANS);
         if (stamp != lastAcquisition) {
+            long dt = stamp - lastAcquisition;
+            yawRate = lastAcquisition == 0 || dt > 250_000_000L ? Double.NaN
+                    : org.firstinspires.ftc.teamcode.math.AngleMath.normalizeRadians(yaw - lastYaw)
+                            / (dt * 1e-9);
+            lastYaw = yaw;
             lastAcquisition = stamp;
             lastChange = now;
         }
-        return now - lastChange > 250_000_000L ? Double.NaN : packet.getYaw(AngleUnit.RADIANS);
+        return now - lastChange > 250_000_000L ? Double.NaN : yaw;
     }
 
     public RevImuHeadingSource(HardwareMap hardwareMap) {

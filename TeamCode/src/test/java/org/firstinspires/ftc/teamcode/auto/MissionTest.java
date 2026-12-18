@@ -32,10 +32,11 @@ public class MissionTest {
         c.connectionIn = 2;
         c.connectionRad = .2;
         c.clearanceIn = 5;
-        c.amplitudeIn = .6;
+        c.amplitudeIn = .4;
         c.deployMs = 300;
         c.retractMs = 400;
-        c.feedMs = 500;
+        c.pulseMs = 50;
+        c.gapMs = 150;
         c.parkMs = 3000;
         c.remainingCycleMs = 15000;
         return c;
@@ -46,6 +47,17 @@ public class MissionTest {
 
     void advance(long t) {
         m.tick(t, true, true, true, "");
+    }
+
+    private void burst(long t) {
+        for (int i = 0; i < 4; i++) {
+            advance(t + 200 * i);
+            assertTrue(m.feed);
+            assertEquals(i + 1, m.attempts);
+            advance(t + 200 * i + 50);
+            assertFalse(m.feed);
+        }
+        assertTrue(m.inventoryUnknown);
     }
 
     @Test
@@ -72,16 +84,26 @@ public class MissionTest {
         assertEquals(FIRST, p.stage);
         p.tick(100, false, true, true, "");
         assertTrue(p.feed);
-        p.tick(200, false, false, true, "");
+        p.tick(125, false, false, true, "");
+        assertEquals(1, p.interrupted);
+        assertTrue(p.inventoryUnknown);
         assertFalse(p.feed);
         assertFalse(p.intake());
         p.tick(300, false, true, false, "");
         assertFalse(p.feed);
         p.tick(500, false, true, true, "");
         assertTrue(p.feed);
-        p.tick(899, false, true, true, "");
+        p.tick(520, false, true, false, "");
+        assertFalse(p.feed);
+        p.tick(669, false, true, true, "");
+        assertFalse(p.feed);
+        p.tick(670, false, true, true, "");
         assertTrue(p.feed);
-        p.tick(900, false, true, true, "");
+        p.tick(720, false, true, true, "");
+        p.tick(870, false, true, true, "");
+        p.tick(920, false, true, true, "");
+        assertEquals(4, p.attempts);
+        assertEquals(2, p.interrupted);
         assertFalse(p.feed);
         assertEquals(DONE, p.stage);
     }
@@ -91,8 +113,7 @@ public class MissionTest {
         m.start();
         assertEquals(P1, m.stage);
         advance(100);
-        advance(200);
-        advance(700);
+        burst(110);
         assertEquals(P2, m.stage);
         advance(800);
         assertEquals(FACE, m.stage);
@@ -127,9 +148,7 @@ public class MissionTest {
         advance(13000);
         advance(17500);
         assertEquals(SECOND, m.stage);
-        advance(17600);
-        assertTrue(m.feed);
-        advance(18100);
+        burst(17600);
         assertEquals(PARK, m.stage);
         assertFalse(m.feed);
         advance(19000);
@@ -142,8 +161,7 @@ public class MissionTest {
         c.remainingCycleMs = 16000;
         m.start();
         advance(4000);
-        advance(4100);
-        advance(4600);
+        burst(4100);
         advance(9000);
         advance(10000);
         advance(10300);
@@ -166,8 +184,7 @@ public class MissionTest {
         c.remainingCycleMs = 28000;
         m.start();
         advance(1000);
-        advance(1100);
-        advance(1600);
+        burst(1100);
         assertEquals(DONE, m.stage);
     }
 
@@ -206,5 +223,143 @@ public class MissionTest {
         assertFalse(l.update(frame("BLUE AUDIENCE", 300), 300000000, true));
         assertFalse(l.update(frame("RED SCORING", 300), 401000000, true));
         assertFalse(l.update(TargetObservation.NONE, 402000000, true));
+    }
+
+    @Test
+    public void timedDiagnosticsDoNotAuthorizeCompetitionOrBlindRetraction() {
+        c.profile = Calibration.Profile.IMU_VISION_TIMED;
+        c.timedVerified = true;
+        c.cycles = 0;
+        for (Mission.Stage s : Mission.Stage.values())
+            if (s.owner == Mission.Owner.PATH_FOLLOWER)
+                c.timed.put(s, new Calibration.Leg(0, .1, 200));
+        c.timed.put(APPROACH, new Calibration.Leg(0, .1, 200));
+        c.timed.put(RETREAT, new Calibration.Leg(0, -.1, 200));
+        assertTrue(c.permitted(PATH));
+        assertFalse(c.permitted(COMPETITION));
+        Mission f = new Mission(c, FLOWER);
+        f.start();
+        assertEquals(FACE, f.stage);
+        for (long ms : new long[] {100, 400, 800, 1200}) f.tick(ms, true, false, false, "");
+        assertEquals(DONE, f.stage);
+        assertTrue(f.reason.contains("lift held"));
+        assertFalse(f.intake());
+    }
+
+    @Test
+    public void rejectImpossibleOrMissingCalibration() {
+        c.pathTestApproved = false;
+        assertFalse(c.permitted(COMPETITION));
+        c.pathTestApproved = true;
+        c.amplitudeIn = .75;
+        assertFalse(c.permitted(FLOWER));
+        c.cycles = 0;
+        c.clearanceIn = 6;
+        assertFalse(c.permitted(FLOWER));
+        c.clearanceIn = 5;
+        c.pulseMs = 1500;
+        assertFalse(c.permitted(PRELOAD));
+        c.pulseMs = 50;
+        c.gapMs = 0;
+        assertFalse(c.permitted(PRELOAD));
+        c.gapMs = 150;
+        c.remainingCycleMs = c.parkMs + 1;
+        assertFalse(c.permitted(COMPETITION));
+        c.testPath = APPROACH;
+        assertFalse(c.permitted(PATH));
+    }
+
+    @Test
+    public void collectionDeadlineInterruptsSweepAndForcesReverseFirst() {
+        Mission f = new Mission(c, FLOWER);
+        f.start();
+        f.tick(100, true, false, false, "");
+        f.tick(400, false, false, false, "");
+        f.tick(2300, true, false, false, "");
+        assertEquals(LEFT, f.stage);
+        f.tick(3400, false, false, false, "");
+        assertEquals(RETREAT, f.stage);
+        assertTrue(f.intake());
+        f.tick(6400, true, false, false, "");
+        assertEquals(DONE, f.stage);
+        assertTrue(f.reason.contains("Timeout RETREAT"));
+        assertFalse(f.intake());
+    }
+
+    @Test
+    public void optimizedRouteRequiresSeparateApprovalAndStillParks() {
+        c.cycles = 0;
+        c.directP6 = c.directVerified = true;
+        m.start();
+        advance(100);
+        burst(200);
+        advance(1000);
+        advance(1100);
+        advance(1400);
+        advance(1600);
+        advance(1800);
+        advance(2200);
+        assertEquals(P4, m.stage);
+        advance(3000);
+        assertEquals(P6, m.stage);
+        advance(4000);
+        m.tick(10000, false, false, true, "");
+        assertEquals(PARK, m.stage);
+        assertFalse(m.feed);
+        assertFalse(m.intake());
+        advance(11000);
+        assertEquals(DONE, m.stage);
+    }
+
+    @Test
+    public void stopDeadlineAndClockRegressionAreTerminalForEveryOwner() {
+        for (Mission.Stage s : Mission.Stage.values()) {
+            if (s == DONE) continue;
+            for (String fault : new String[] {"STOP", "clock", "deadline"}) {
+                Mission run = new Mission(c, COMPETITION);
+                run.start();
+                run.tick(25, false, false, false, "");
+                run.stage = s;
+                run.feed = s == FIRST || s == SECOND;
+                if (fault.equals("STOP")) run.abort("STOP");
+                else run.tick(fault.equals("clock") ? 24 : c.deadline, true, true, true, "");
+                run.tick(c.deadline + 1, true, true, true, "");
+                assertEquals(DONE, run.stage);
+                assertFalse(run.feed || run.intake());
+                assertFalse(run.reason.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void movingRobotBadRangeAndOutOfOrderFramesBreakLock() {
+        for (TargetObservation lost :
+                new TargetObservation[] {
+                    frame("RED SCORING", 240),
+                    new TargetObservation(true, "RED SCORING", .99, .1, 0, 280000000),
+                    new TargetObservation(true, "RED SCORING", 2, .1, Double.NaN, 280000000),
+                    new TargetObservation(true, "RED SCORING", 2, .4, 0, 280000000),
+                    frame("BLUE SCORING", 280),
+                    TargetObservation.NONE
+                }) {
+            ShotLock lock = new ShotLock(c);
+            for (int t : new int[] {100, 180, 260})
+                assertEquals(t == 260, lock.update(frame("RED SCORING", t), t * 1000000L, true));
+            assertFalse(lock.update(lost, 280000000, true));
+            assertFalse(lock.update(frame("RED SCORING", 300), 300000000, true));
+            assertFalse(lock.update(frame("RED SCORING", 380), 380000000, false));
+            assertFalse(lock.update(frame("RED SCORING", 460), 460000000, true));
+        }
+    }
+
+    @Test
+    public void physicalGatesCannotBeSkippedBySoftwareApprovals() {
+        for (int mask = 0; mask < 8; mask++) {
+            boolean s = (mask & 1) != 0, l = (mask & 2) != 0, i = (mask & 4) != 0;
+            assertEquals(s && l && i, c.mayArm(COMPETITION, s, l, i));
+            assertEquals(s && i, c.mayArm(PRELOAD, s, l, i));
+            assertEquals(l && i, c.mayArm(FLOWER, s, l, i));
+            assertTrue(c.mayArm(PATH, s, l, i));
+        }
     }
 }

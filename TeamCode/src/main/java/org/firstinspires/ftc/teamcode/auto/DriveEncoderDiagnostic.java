@@ -47,18 +47,24 @@ public final class DriveEncoderDiagnostic extends OpMode {
             if (pressed != 1) wheel = -1;
             if (selected >= 0 && (!arm || wheel != selected || now - start >= 700000000L)) {
                 io.stop();
-                int delta = io.positions()[selected] - origin[selected];
+                int[] end = io.positions();
+                int delta = end[selected] - origin[selected];
+                boolean crossed = false;
+                for (int i = 0; i < 4; i++)
+                    if (i != selected && end[i] != origin[i]) crossed = true;
                 result =
                         names[selected]
                                 + ": "
                                 + delta
-                                + (delta == 0
-                                        ? " no response"
-                                        : delta < 0 ? " REVERSED" : " positive");
+                                + (crossed
+                                        ? " check idle channels / wiring"
+                                        : delta == 0
+                                                ? " no response"
+                                                : delta < 0 ? " REVERSED" : " positive");
                 selected = -1;
             }
             int[] ticks = io.positions();
-            double yaw = imu.getHeadingRadians();
+            double yaw = imu.checkedHeadingRadians(now);
             pose.sample(now, ticks, yaw);
             if (released && arm && wheel >= 0 && selected < 0) {
                 selected = wheel;

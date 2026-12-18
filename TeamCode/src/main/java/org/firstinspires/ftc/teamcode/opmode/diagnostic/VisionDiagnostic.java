@@ -9,6 +9,7 @@ import org.firstinspires.ftc.teamcode.vision.VisionPortalVisionIO;
 @TeleOp(name = "ITOBOT Diag: Vision", group = "ITOBOT Diagnostics")
 public final class VisionDiagnostic extends OpMode {
     private VisionPortalVisionIO vision;
+    private String alliance = "NONE";
 
     @Override
     public void init() {
@@ -18,7 +19,16 @@ public final class VisionDiagnostic extends OpMode {
 
     @Override
     public void loop() {
+        if (gamepad1.dpad_left) alliance = "RED";
+        else if (gamepad1.dpad_right) alliance = "BLUE";
         TargetObservation target = vision.getLatestTarget();
+        long now = System.nanoTime();
+        TargetObservation selected = vision.getScorableTarget(alliance, now);
+        telemetry.addData("D-pad left RED / right BLUE", alliance);
+        telemetry.addData("Eligible CELL", selected.visible ? selected.identity : "NONE");
+        if (selected.visible) telemetry.addData("Eligible m / degrees / age ms", "%.3f / %.2f / %.1f",
+                selected.rangeMeters, Math.toDegrees(selected.bearingRadians),
+                (now - selected.timestampNanos) / 1e6);
         telemetry.addData("Visible", target.visible);
         if (target.visible) {
             telemetry.addData("Target", target.identity);

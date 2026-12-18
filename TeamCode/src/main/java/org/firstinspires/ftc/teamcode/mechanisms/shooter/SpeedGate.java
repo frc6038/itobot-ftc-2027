@@ -26,8 +26,18 @@ public final class SpeedGate {
         if (!positive(countsPerMotorRev)
                 || !positive(gearbox)
                 || !positive(outputToFlywheel)
-                || !Double.isFinite(flywheelRpm)) throw new IllegalArgumentException();
+                || !positive(flywheelRpm)) throw new IllegalArgumentException();
         return flywheelRpm * outputToFlywheel * gearbox * countsPerMotorRev / 60;
+    }
+
+    public static double flywheelRpm(double ticksPerSec, double ticksPerFlywheelRev) {
+        return positive(ticksPerFlywheelRev) && Double.isFinite(ticksPerSec)
+                ? 60 * ticksPerSec / ticksPerFlywheelRev
+                : Double.NaN;
+    }
+
+    public static boolean validTarget(double tps) {
+        return tps >= 1 && tps <= 32767;
     }
 
     private static boolean positive(double x) {
@@ -35,10 +45,7 @@ public final class SpeedGate {
     }
 
     public void start(long ms, int l, int r) {
-        if (!positive(leftTarget)
-                || !positive(rightTarget)
-                || leftTarget > 32767
-                || rightTarget > 32767) {
+        if (!validTarget(leftTarget) || !validTarget(rightTarget)) {
             fail("Unconfigured or invalid ticks/s");
             return;
         }
@@ -58,7 +65,7 @@ public final class SpeedGate {
         if (!active) return;
         left = l;
         right = r;
-        if (ms < last || ms - last > RESPONSE_MS) {
+        if (ms < last || ms - last >= RESPONSE_MS) {
             fail("Feedback gap");
             return;
         }
@@ -69,6 +76,11 @@ public final class SpeedGate {
         }
         peakL = Math.max(l, peakL);
         peakR = Math.max(r, peakR);
+        if (ms - leftMoved >= RESPONSE_MS || ms - rightMoved >= RESPONSE_MS) {
+            fail("No encoder response");
+            return;
+        }
+        boolean movedL = posL != lp, movedR = posR != rp;
         if (posL - lp < 0 || posR - rp < 0) {
             fail("Encoder position reversed");
             return;
@@ -85,11 +97,7 @@ public final class SpeedGate {
             rp = posR;
             rightMoved = ms;
         }
-        if (ms - leftMoved >= RESPONSE_MS || ms - rightMoved >= RESPONSE_MS) {
-            fail("No encoder response");
-            return;
-        }
-        responsive = l > 0 && r > 0 && ms == leftMoved && ms == rightMoved;
+        responsive = l > 0 && r > 0 && movedL && movedR;
         double error = Math.max(Math.abs(l / leftTarget - 1), Math.abs(r / rightTarget - 1));
         if (!responsive || error > (ready ? RECOVERY : TOLERANCE)) {
             if (ready) off = ms;
@@ -108,12 +116,16 @@ public final class SpeedGate {
         if (!ready && ms - off >= TRACKING_MS) fail("Tracking timeout: check voltage/load/target");
     }
 
+    boolean feedbackFresh(long ms) {
+        return ms >= last && ms - last < RESPONSE_MS;
+    }
+
     public boolean permit(boolean request) {
         return request && active && ready && fault.isEmpty();
     }
 
     public void fail(String reason) {
-        fault = reason;
+        if (fault.isEmpty()) fault = reason;
         stop();
     }
 

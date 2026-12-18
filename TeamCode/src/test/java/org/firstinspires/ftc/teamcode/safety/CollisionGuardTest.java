@@ -41,4 +41,14 @@ public class CollisionGuardTest {
         // Both non-finite: pass through (do not invent a stop).
         assertEquals(0.8, guard.apply(new DriveIntent(0, 0.8, 0), Double.NaN, Double.POSITIVE_INFINITY).forward, 1e-9);
     }
+
+    @Test public void normalizedWheelLimitRemovesForwardOnly() {
+        org.firstinspires.ftc.teamcode.drive.WheelSpeeds w =
+                new org.firstinspires.ftc.teamcode.drive.WheelSpeeds(.8, .2, .4, .6);
+        org.firstinspires.ftc.teamcode.drive.WheelSpeeds limited = guard.limit(w, .1, Double.NaN);
+        assertEquals(.3, limited.frontLeft, 1e-9);
+        assertEquals(-.3, limited.frontRight, 1e-9);
+        assertEquals(-.1, limited.rearLeft, 1e-9);
+        assertEquals(.1, limited.rearRight, 1e-9);
+    }
 }

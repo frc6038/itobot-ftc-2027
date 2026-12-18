@@ -13,34 +13,63 @@ public final class ShooterSubsystem {
     final DcMotorEx left, right;
     private final DcMotorEx feeder;
     private final HardwareMap map;
+    private final boolean disabled;
+    private final java.util.function.LongSupplier clock;
     public final SpeedGate gate;
     private boolean running, requested, feeding;
     private long lastSample, lastVoltage;
     private double battery;
     private String pid = "";
 
+    private boolean readController() {
+        PIDFCoefficients l = left.getPIDFCoefficients(RUN_USING_ENCODER);
+        PIDFCoefficients r = right.getPIDFCoefficients(RUN_USING_ENCODER);
+        pid = l + " / " + r;
+        return usable(l) && usable(r);
+    }
+
+    static boolean usable(PIDFCoefficients p) {
+        return p != null
+                && p.algorithm == MotorControlAlgorithm.PIDF
+                && Double.isFinite(p.p + p.i + p.d + p.f)
+                && p.p >= 0
+                && p.i >= 0
+                && p.d >= 0
+                && p.f >= 0
+                && (p.p > 0 || p.i > 0);
+    }
+
     public ShooterSubsystem(HardwareMap map, boolean disabled) {
         this.map = map;
+        this.clock = () -> System.nanoTime() / 1000000;
+        this.disabled = disabled;
         gate = new SpeedGate(LEFT_TPS, RIGHT_TPS);
         feeder = motor(FEEDER_NAME, FEEDER_DIRECTION, disabled);
         left = motor(LEFT_NAME, LEFT_DIRECTION, disabled);
         right = motor(RIGHT_NAME, RIGHT_DIRECTION, disabled);
         if (!disabled) {
+            if (left == right || left == feeder || right == feeder)
+                throw new IllegalArgumentException("Duplicate shooter ports");
             configure(left, LEFT_PIDF);
             configure(right, RIGHT_PIDF);
-            pid =
-                    left.getPIDFCoefficients(RUN_USING_ENCODER)
-                            + " / "
-                            + right.getPIDFCoefficients(RUN_USING_ENCODER);
+            readController();
         }
     }
 
-    ShooterSubsystem(DcMotorEx left, DcMotorEx right, DcMotorEx feeder, SpeedGate gate) {
+    ShooterSubsystem(
+            DcMotorEx left,
+            DcMotorEx right,
+            DcMotorEx feeder,
+            SpeedGate gate,
+            java.util.function.LongSupplier clock,
+            boolean disabled) {
+        this.clock = clock;
         this.left = left;
         this.right = right;
         this.feeder = feeder;
         this.gate = gate;
         this.map = null;
+        this.disabled = disabled;
     }
 
     private DcMotorEx motor(String name, DcMotor.Direction dir, boolean optional) {
@@ -64,21 +93,46 @@ public final class ShooterSubsystem {
         }
     }
 
+    public static boolean approved() {
+        return VALIDATED && SpeedGate.validTarget(LEFT_TPS) && SpeedGate.validTarget(RIGHT_TPS);
+    }
+
     public void start() {
-        if (VALIDATED) trial();
+        if (approved()) trial();
         else gate.fail("Targets not validated");
     }
 
+    private boolean velocityMode() {
+        return left.getMode() == RUN_USING_ENCODER && right.getMode() == RUN_USING_ENCODER;
+    }
+
     void trial() {
-        gate.start(
-                System.nanoTime() / 1000000, left.getCurrentPosition(), right.getCurrentPosition());
-        if (!gate.fault.isEmpty()) return;
-        running = true;
-        lastSample = 0;
+        if (disabled) {
+            gate.fail("Disabled profile");
+            return;
+        }
         try {
+            if (!readController()) {
+                gate.fail("Check native velocity PIDF readback");
+                stop();
+                return;
+            }
+            if (!velocityMode()) {
+                gate.fail("Expected RUN_USING_ENCODER");
+                stop();
+                return;
+            }
+            gate.start(clock.getAsLong(), left.getCurrentPosition(), right.getCurrentPosition());
+            if (!gate.fault.isEmpty()) {
+                stop();
+                return;
+            }
+            running = true;
+            lastSample = 0;
             left.setVelocity(gate.leftTarget);
             right.setVelocity(gate.rightTarget);
         } catch (RuntimeException e) {
+            gate.fail("Shooter I/O: " + e);
             stop();
             throw e;
         }
@@ -87,28 +141,34 @@ public final class ShooterSubsystem {
     public void update() {
         if (!running) return;
         try {
-            long now = System.nanoTime() / 1000000;
+            long now = clock.getAsLong();
             if (lastSample != 0 && now - lastSample < 15) return;
             lastSample = now;
-            if (!left.isMotorEnabled() || !right.isMotorEnabled()) gate.fail("Motor disabled");
-            gate.sample(
-                    System.nanoTime() / 1000000,
-                    left.getVelocity(),
-                    right.getVelocity(),
-                    left.getCurrentPosition(),
-                    right.getCurrentPosition());
+            if (!velocityMode()) gate.fail("Velocity mode lost");
+            else if (!left.isMotorEnabled() || !right.isMotorEnabled()) gate.fail("Motor disabled");
+            else {
+                double l = left.getVelocity(), r = right.getVelocity();
+                int lp = left.getCurrentPosition(), rp = right.getCurrentPosition();
+                gate.sample(clock.getAsLong(), l, r, lp, rp);
+            }
             if (!gate.fault.isEmpty()) stop();
             else if (!gate.ready) feed(false);
         } catch (RuntimeException e) {
+            gate.fail("Shooter I/O: " + e);
             stop();
             throw e;
         }
     }
 
-    public void feed(boolean request) {
+    public boolean feed(boolean request) {
         requested = request;
-        feeding = running && gate.permit(request);
+        feeding =
+                !disabled
+                        && running
+                        && gate.permit(request)
+                        && gate.feedbackFresh(clock.getAsLong());
         if (feeder != null) feeder.setPower(feeding ? 1 : 0);
+        return feeding;
     }
 
     public void show(Telemetry t) {
@@ -153,16 +213,28 @@ public final class ShooterSubsystem {
         return Double.isFinite(v) ? v : Double.NaN;
     }
 
+    // Lynx caches setPower separately from raw setVelocity. Explicitly cancel a live
+    // velocity target even on a same-loop STOP. Never switch a disabled motor into velocity mode.
+    private static void zero(DcMotorEx motor, boolean velocityActive) {
+        if (motor == null) return;
+        try {
+            if (velocityActive) motor.setVelocity(0);
+        } finally {
+            motor.setPower(0);
+        }
+    }
+
     public void stop() {
+        boolean velocityActive = running;
         running = false;
         gate.stop();
         try {
             feed(false);
         } finally {
             try {
-                if (left != null) left.setPower(0);
+                zero(left, velocityActive);
             } finally {
-                if (right != null) right.setPower(0);
+                zero(right, velocityActive);
             }
         }
     }
