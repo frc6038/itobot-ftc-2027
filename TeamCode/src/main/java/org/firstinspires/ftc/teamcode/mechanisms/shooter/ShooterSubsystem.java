@@ -146,6 +146,8 @@ public final class ShooterSubsystem {
             lastSample = now;
             if (!velocityMode()) gate.fail("Velocity mode lost");
             else if (!left.isMotorEnabled() || !right.isMotorEnabled()) gate.fail("Motor disabled");
+            else if (!feeder.isMotorEnabled() || feeder.getMode() != RUN_WITHOUT_ENCODER)
+                gate.fail("Feeder disabled or mode lost");
             else {
                 double l = left.getVelocity(), r = right.getVelocity();
                 int lp = left.getCurrentPosition(), rp = right.getCurrentPosition();

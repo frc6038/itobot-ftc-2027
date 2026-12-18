@@ -16,6 +16,11 @@ public class ShooterSubsystemTest {
         boolean failStop, failStart, enabled = true, modeOk = true, pidf = true;
         int position, zeroTargets;
 
+        DcMotorEx feederMock() {
+            modeOk = false; // RUN_WITHOUT_ENCODER for the power-controlled feeder.
+            return mock();
+        }
+
         DcMotorEx mock() {
             return (DcMotorEx)
                     Proxy.newProxyInstance(
@@ -55,12 +60,64 @@ public class ShooterSubsystemTest {
         }
     }
 
+    /** Synthetic encoder samples drive the production interlocks and the mock REV outputs. */
+    public static final class Rig {
+        private final Motor l = new Motor(), r = new Motor(), f = new Motor();
+        private long clock;
+        public final ShooterSubsystem shooter =
+                new ShooterSubsystem(
+                        l.mock(),
+                        r.mock(),
+                        f.feederMock(),
+                        new SpeedGate(1000, 1100),
+                        () -> clock,
+                        false);
+
+        public Rig() {
+            shooter.trial();
+        }
+
+        public void sample(int millis, double left, double right) {
+            clock = l.position = r.position = millis;
+            l.velocity = left;
+            r.velocity = right;
+            shooter.update();
+        }
+
+        public void assertFeed(boolean expected) {
+            assertEquals(expected ? 1 : 0, f.power, 0);
+        }
+
+        public void assertStopped() {
+            assertFeed(false);
+            assertEquals(0, l.velocity, 0);
+            assertEquals(0, r.velocity, 0);
+        }
+    }
+
+    @Test
+    public void feederDisableOrUnexpectedModeCutsAndLatchesAllOutputs() {
+        for (boolean disable : new boolean[] {false, true}) {
+            Rig rig = new Rig();
+            rig.sample(20, 1000, 1100);
+            rig.sample(220, 1000, 1100);
+            assertTrue(rig.shooter.feed(true));
+            if (disable) rig.f.enabled = false;
+            else rig.f.modeOk = true;
+            rig.sample(240, 1000, 1100);
+            rig.assertStopped();
+            assertFalse(rig.shooter.gate.fault.isEmpty());
+            assertFalse(rig.shooter.feed(true));
+        }
+    }
+
     @Test
     public void hubTargetsAndExceptionalStop() {
         Motor left = new Motor(), right = new Motor(), feed = new Motor();
         SpeedGate gate = new SpeedGate(1000, 1234);
         ShooterSubsystem s =
-                new ShooterSubsystem(left.mock(), right.mock(), feed.mock(), gate, () -> ms, false);
+                new ShooterSubsystem(
+                        left.mock(), right.mock(), feed.feederMock(), gate, () -> ms, false);
         s.trial();
         assertEquals(1000, left.velocity, 0);
         assertEquals(1234, right.velocity, 0);
@@ -94,7 +151,7 @@ public class ShooterSubsystemTest {
                     new ShooterSubsystem(
                             l.mock(),
                             r.mock(),
-                            f.mock(),
+                            f.feederMock(),
                             new SpeedGate(1000, 1100),
                             () -> ms,
                             disabled);
@@ -111,7 +168,12 @@ public class ShooterSubsystemTest {
         r.failStart = true;
         ShooterSubsystem s =
                 new ShooterSubsystem(
-                        l.mock(), r.mock(), f.mock(), new SpeedGate(1000, 1100), () -> ms, false);
+                        l.mock(),
+                        r.mock(),
+                        f.feederMock(),
+                        new SpeedGate(1000, 1100),
+                        () -> ms,
+                        false);
         assertThrows(IllegalStateException.class, s::trial);
         assertEquals(0, l.velocity + r.velocity + f.power, 0);
         assertFalse(s.gate.fault.isEmpty());
@@ -122,7 +184,12 @@ public class ShooterSubsystemTest {
         Motor l = new Motor(), r = new Motor(), f = new Motor();
         ShooterSubsystem s =
                 new ShooterSubsystem(
-                        l.mock(), r.mock(), f.mock(), new SpeedGate(1000, 1100), () -> ms, false);
+                        l.mock(),
+                        r.mock(),
+                        f.feederMock(),
+                        new SpeedGate(1000, 1100),
+                        () -> ms,
+                        false);
         s.trial();
         for (int t : new int[] {20, 220, 240, 260, 450, 470, 490}) {
             ms = l.position = r.position = t;

@@ -128,14 +128,20 @@ abstract class AutoBase extends OpMode {
             finish("Deadline");
             return;
         }
-        if (m.stage == DEPLOY || m.stage == RETRACT) {
-            lift.updateDirect(m.stage == DEPLOY, m.stage == RETRACT);
+        if (commandLift(m.stage, lift)) {
             if (!lift.fault().isEmpty()) {
                 finish(lift.fault());
                 return;
             }
             m.entered = (System.nanoTime() - start) / 1000000;
         }
+    }
+
+    // Direct inputs are X (UP), Y (DOWN). Retain DOWN throughout collection and reverse exit.
+    static boolean commandLift(Mission.Stage stage, DualServoLift lift) {
+        if (stage != DEPLOY && stage != RETRACT) return false;
+        lift.updateDirect(stage == RETRACT, stage == DEPLOY);
+        return true;
     }
 
     public void loop() {

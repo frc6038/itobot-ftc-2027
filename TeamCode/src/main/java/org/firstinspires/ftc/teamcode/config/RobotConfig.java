@@ -109,7 +109,7 @@ public final class RobotConfig {
         public static final double AIM_MAX_TURN = 0.60;
         public static final double AIM_TOLERANCE_RADIANS = Math.toRadians(2.5);
         public static final double AIM_BEARING_OFFSET_RADIANS = 0.0;
-        // Manual trigger requests also require a measured, valid shooting window.
+        // LB + RT requires a measured shooting window. RT alone still requires both velocities.
         public static final boolean TELEOP_FEED_VERIFIED = false;
         public static final double MIN_RANGE_METERS = Double.NaN, MAX_RANGE_METERS = Double.NaN;
         // Assist fails safe if the observation is older than this; tune with camera FPS.

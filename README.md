@@ -15,7 +15,8 @@ The upstream SDK is deliberately left intact. To update it, add the official FTC
 Bu proje FTC BIOBUZZ robotunun Android Studio projesidir. Ana sürüş modu **ITOBOT: Main TeleOp** adını taşır. Bu dal fiziksel kabul bekliyor. Tanılama için önce aşağıdaki kilitleri ve donanım rehberini kontrol edin.
 
 - Sol çubuk robotun önüne göre ileri/geri ve yana hareket ettirir; sağ çubuk döndürür. RB hassas sürüştür, B yön tutmayı açar ve A IMU yönünü sıfırlar.
-- Ölçülen hızlar onaylandıktan sonra START iki atıcının bağımsız hız denetimini başlatır. LT yalnız intake, RT intake ve besleme isteğidir. RT ile besleme için iki atıcının hazır olması, onaylı mesafe ve ofset, seçilen ittifaka ait kararlı CELL görüntüsü ve hareketsiz robot gerekir. LB yalnız dönüş yardımını kontrol eder. LT ve RT birlikte basılıysa ikisi durur. STOP ile motorlar durur.
+- **Main TeleOp** içinde onaylı hız hedefleri varsa START iki atıcının bağımsız hız denetimini başlatır. LT yalnız intake çalıştırır. RT intake'i çalıştırır ve besleme ister. İki tetik birlikte basılıysa intake ve besleyici durur. STOP tüm motorları durdurur.
+- **RT tek başına** manuel beslemedir. Kamera veya ittifak gerekmez. İki atıcının da hazır olması ve donanım hatası bulunmaması gerekir. **LB + RT** ayrıca onaylı görüş ayarları, doğru CELL, geçerli menzil ve açı, kararlı görüntü ve hareketsiz robot gerektirir. Sağ çubukla dönüşü devralmak bu şartları kaldırmaz. Beslemeyi kesmek için önce RT'yi bırakın. RT basılıyken LB'yi bırakmak manuel besleme ister.
 - Webcam Robot Configuration'da `Webcam 1` olarak tanımlanmalı, dik ve atış yönüne bakmalıdır. INIT sırasında gamepad 1 D-pad sol ile RED, sağ ile BLUE seçilir. İttifak seçilmeden otomatik nişan çalışmaz.
 - LB basılıyken kamera seçilen ittifakın puanlanabilir CELL AprilTag grubuna yatay yönde döner. Sol çubukla sürüş devam eder; sağ çubuğu oynatmak otomatik dönüşü bırakır. Hedef görünmezse otomatik dönüş durur. Kamera yoksa manuel sürüş kullanılabilir.
 - Kamera CELL grubunun adını ve roll açısını kontrol eder; yukarı dönük olduğu değerlendirilen hedefi seçer. Değerler kamera montajı ve robot üzerinde ayar gerektirir. Bu özellik otomatik ateş etmez, mesafe ayarlamaz ve hedefi aramak için robotu döndürmez.
@@ -34,7 +35,7 @@ Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidi
 
 ## Yarışma sürümü ve kilitler
 
-**ITOBOT-COMPETITION-003 · Saha kararı NO-GO.** Main sürüşü, intake ve test edilmiş DS3230 ayarları korunur. Atıcı için `RobotConfig.Shooter` içindeki iki tick/s hedefi ve `VALIDATED`, RT beslemesi için ayrıca `RobotConfig.Vision.TELEOP_FEED_VERIFIED` ve ölçülen menzil gerekir. Eksik hedefte açık çevrime geçilmez. Kamera veya ittifak yoksa RT yalnız intake çalıştırır. Test TeleOp atıcı ve besleyiciyi daima kapalı tutar. Ön ToF koruması sensörler ve eşikler doğrulanana kadar kapalıdır.
+**ITOBOT-COMPETITION-004 · Saha kararı NO-GO.** Bu derlemede iki tick/s hedefi ölçülmediği ve `Shooter.VALIDATED=false` olduğu için Main'de atıcılar ve besleyici kapalıdır. RT yalnız intake çalıştırır. Açık çevrime geçilmez. `Vision.TELEOP_FEED_VERIFIED` yalnız LB + RT beslemesine uygulanır. Otonom atışlar kendi görüş ve hız kilitlerini her zaman gerektirir. Test TeleOp atıcı ve besleyiciyi daima kapalı tutar. Ön ToF koruması ölçüm ve onay bekler.
 
 | Driver Station adı | Gamepad 1 ve başlangıç koşulu |
 |---|---|
@@ -46,7 +47,7 @@ Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidi
 | ITOBOT: Flower Maneuver Test | P2 başlangıcı. Atıcı kapalı. Lift ve intake çalışabilir. |
 | ITOBOT: Auto Competition | Yalnızca doğrulanmış RED profili. START görevi başlatır. STOP her aşamada motorları durdurur. |
 
-Otonom girişleri listelenir ancak varsayılan yapılandırmada START hareket başlatmaz. `auto/Calibration.java` ölçümleri ve doğrulama anahtarlarını içerir. İlk profil `IMU_VISION_TIMED` ve hareket tablosu boştur. Hedef profil `DRIVE_ENCODER_IMU_VISION`. Zamanlı profil yalnız tanılama içindir. RED yarışma görevi enkoder ve IMU gerektirir. Yedi etap korunur. P3 yerel toplama hareketidir. Geri çıkıp açıklık doğrulanınca P4 başlar. P5 atlama seçeneği kapalıdır. Her atış penceresinde en fazla dört besleme denemesi yapılır. Sensörsüz envanter bilinmez. Yazılımın 29 saniyelik sınırına ek olarak Driver Station AUTO sayacı 30 saniyeye ayarlanmalıdır. [Ölçüm, rota ve kabul sırası](docs/HARDWARE.md#competition-acceptance).
+Otonom girişleri listelenir ancak varsayılan yapılandırmada START hareket başlatmaz. `auto/Calibration.java` ölçümleri ve doğrulama anahtarlarını içerir. İlk profil `IMU_VISION_TIMED` ve hareket tablosu boştur. Hedef profil `DRIVE_ENCODER_IMU_VISION`. Zamanlı profil yalnız tanılama içindir. RED yarışma görevi enkoder ve IMU gerektirir. Yedi etap korunur. P3 yerel toplama hareketidir. Lift son yaklaşım öncesinde DOWN (0,0) konumuna iner. Toplama ve düz geri çıkış boyunca DOWN korunur. Ölçülen açıklık ve duruş sonrasında UP (1,0) komutu verilir. P4 ancak toparlanma süresi dolunca başlar. Operatör fiziksel yönü doğrulayana kadar `deployDownVerified` kapalıdır. P5 atlama seçeneği kapalıdır. Her atış penceresinde en fazla dört besleme denemesi yapılır. Sensörsüz envanter bilinmez. Yazılımın 29 saniyelik sınırına ek olarak Driver Station AUTO sayacı 30 saniyeye ayarlanmalıdır. [Ölçüm, rota ve kabul sırası](docs/HARDWARE.md#competition-acceptance).
 
 İlk çalıştırmada Gradle bağımlılıklarını indirmek için tam testi önce çalıştırın. İzole betik önbellekteki RobotCore, JUnit ve Hamcrest paketleriyle çevrimdışı derleme yapar.
 

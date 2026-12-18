@@ -28,6 +28,7 @@ abstract class BaseTeleOp extends OpMode {
     private IntakeSubsystem intake;
     private DualServoLift lift;
     private String liftStatus;
+    private boolean liftInitFault;
     private ShooterSubsystem shooter;
     private VisionPortalVisionIO vision;
     private HorizontalAimController horizontalAim;
@@ -43,6 +44,7 @@ abstract class BaseTeleOp extends OpMode {
         intake = null;
         shooter = new ShooterSubsystem(hardwareMap, !profile.shooterEnabled());
         lift = null;
+        liftInitFault = false;
         liftStatus = "Disabled by configuration";
         if (profile.liftEnabled(RobotConfig.Lift.COMPETITION_ENABLED,
                 RobotConfig.Lift.DISCONNECTED_BENCH_TEST, RobotConfig.Lift.ASSEMBLED_TRAVEL_VERIFIED)) {
@@ -54,6 +56,7 @@ abstract class BaseTeleOp extends OpMode {
                         ? "DISCONNECTED LINKAGES ONLY" : "Assembled travel verified";
             } catch (RuntimeException error) {
                 lift = null;
+                liftInitFault = true;
                 liftStatus = "Init fault: " + error;
             }
         }
@@ -104,8 +107,10 @@ abstract class BaseTeleOp extends OpMode {
     public void start() {
         if (lift != null) lift.startDirect(gamepad1.x, gamepad1.y);
         if (profile.shooterEnabled()) {
-            shotLock = new ShotLock(alliance, RobotConfig.Vision.AIM_BEARING_OFFSET_RADIANS,
-                    RobotConfig.Vision.MIN_RANGE_METERS, RobotConfig.Vision.MAX_RANGE_METERS);
+            if (RobotConfig.Vision.TELEOP_FEED_VERIFIED) {
+                shotLock = new ShotLock(alliance, RobotConfig.Vision.AIM_BEARING_OFFSET_RADIANS,
+                        RobotConfig.Vision.MIN_RANGE_METERS, RobotConfig.Vision.MAX_RANGE_METERS);
+            }
             shooter.start();
         }
     }
@@ -124,42 +129,40 @@ abstract class BaseTeleOp extends OpMode {
         shooter.update();
         if (lift != null) lift.updateDirect(gamepad1.x, gamepad1.y);
         if (gamepad1.a) drive.zeroHeading();
+        // A stick override suspends aiming but must never turn LB + RT into manual feed.
+        double lt = gamepad1.left_trigger, rt = gamepad1.right_trigger;
+        boolean assisted = gamepad1.left_bumper;
         long now = System.nanoTime();
-        TargetObservation target = vision == null ? TargetObservation.NONE
+        TargetObservation target = !assisted || vision == null ? TargetObservation.NONE
                 : vision.getScorableTarget(alliance, now);
-        boolean aiming = gamepad1.left_bumper
+        boolean aiming = assisted
                 && Math.abs(gamepad1.right_stick_x) <= RobotConfig.Drive.INPUT_DEADBAND;
         double aimTurn = horizontalAim.calculate(target, now);
         drive.drive(gamepad1.left_stick_x, -gamepad1.left_stick_y, gamepad1.right_stick_x,
                 false, gamepad1.right_bumper, RobotConfig.Drive.PRECISION_SCALE,
-                gamepad1.b && !gamepad1.left_bumper,
+                gamepad1.b && !assisted,
                 aiming, aimTurn);
-        boolean intakeOnly = gamepad1.left_trigger > RobotConfig.Intake.TRIGGER_DEADBAND
-                && gamepad1.right_trigger <= RobotConfig.Intake.TRIGGER_DEADBAND;
-        boolean intakeAndFeed = gamepad1.right_trigger > RobotConfig.Intake.TRIGGER_DEADBAND
-                && gamepad1.left_trigger <= RobotConfig.Intake.TRIGGER_DEADBAND;
+        boolean intakeOnly = lt > RobotConfig.Intake.TRIGGER_DEADBAND
+                && rt <= RobotConfig.Intake.TRIGGER_DEADBAND;
+        boolean intakeAndFeed = rtOnly(lt, rt);
         if (intake != null) {
             intake.update(intakeOnly || intakeAndFeed ? 1.0 : 0.0, 0.0);
             telemetry.addData("Intake commanded power", "%.2f", intake.getCommandedPower());
         }
-        boolean request = profile.feederPower(intake != null && intakeAndFeed) > 0;
-        boolean locked = false;
-        if (shotLock != null) {
-            if (request && RobotConfig.Vision.TELEOP_FEED_VERIFIED && shooter.gate.ready) {
-                boolean still = drive.stationaryCommand() && !gamepad1.a && wheels.wheelsStopped()
-                        && heading.settledForShot();
-                locked = shotLock.update(target, System.nanoTime(), still);
-            } else shotLock.reset();
-        }
-        shooter.feed(request && locked);
-        telemetry.addData("RT / confirmed shot lock", "%b / %b", request, locked);
+        boolean hardwareOk = intake != null && !liftInitFault && (lift == null || lift.fault().isEmpty());
+        boolean request = profile.feederPower(hardwareOk && intakeAndFeed) > 0;
+        boolean still = request && aiming && shotLock != null && shooter.gate.ready
+                && drive.stationaryCommand() && !gamepad1.a && wheels.wheelsStopped()
+                && heading.settledForShot();
+        boolean feeding = commandFeeder(shooter, request, assisted, shotLock, target, still, System.nanoTime());
+        telemetry.addData("RT mode / feeding", "%s / %b", assisted ? "Assisted" : "Manual", feeding);
         if (profile == TeleOpProfile.COMPETITION) shooter.show(telemetry);
         showProfileTelemetry();
         telemetry.addData("Front ToF", !RobotConfig.Safety.FRONT_TOF_VERIFIED ? "OFF"
                 : wheels.forwardUnobserved() ? "No valid reading" : wheels.forwardLimited()
                         ? "Limited" : "No intervention");
         telemetry.addData("Frame", "robot-centric");
-        telemetry.addData("Heading hold", gamepad1.b && !gamepad1.left_bumper);
+        telemetry.addData("Heading hold", gamepad1.b && !assisted);
         telemetry.addData("Alliance", alliance);
         telemetry.addData("Camera", cameraStatus);
         telemetry.addData("Aim", !aiming ? "Manual" : !horizontalAim.hasTarget(target, now)
@@ -173,6 +176,22 @@ abstract class BaseTeleOp extends OpMode {
         telemetry.update();
     }
 
+    static boolean rtOnly(double lt, double rt) {
+        return rt > RobotConfig.Intake.TRIGGER_DEADBAND && rt <= 1
+                && lt >= 0 && lt <= RobotConfig.Intake.TRIGGER_DEADBAND;
+    }
+
+    static boolean commandFeeder(ShooterSubsystem shooter, boolean request, boolean assisted,
+                                 ShotLock lock, TargetObservation target, boolean still, long now) {
+        boolean locked = false;
+        if (lock != null) {
+            if (request && assisted && shooter.gate.ready) locked = lock.update(target, now, still);
+            else lock.reset();
+        }
+        // Both paths pass through the same live dual-encoder and fault interlock.
+        return shooter.feed(request && (!assisted || locked));
+    }
+
     private void showProfileTelemetry() {
         telemetry.addData("TeleOp profile", profile);
         telemetry.addData("Lift", liftStatus);
@@ -184,8 +203,8 @@ abstract class BaseTeleOp extends OpMode {
         }
         telemetry.addData("Shooter/feeder", profile == TeleOpProfile.TEST
                 ? "DISABLED (0 power)" : ShooterSubsystem.approved()
-                ? (RobotConfig.Vision.TELEOP_FEED_VERIFIED ? "Velocity + vision interlocked"
-                        : "Velocity only, RT feed locked") : "LOCKED - targets not validated");
+                ? (RobotConfig.Vision.TELEOP_FEED_VERIFIED ? "RT manual / LB+RT vision, both speed gated"
+                        : "RT speed gated / LB+RT locked") : "LOCKED - targets not validated");
     }
 
     @Override

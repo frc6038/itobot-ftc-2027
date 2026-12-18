@@ -41,9 +41,25 @@ public class DualServoLiftTest {
         ServoImplEx servo(int port) { return new ServoImplEx(controller, port, null); }
     }
 
-    private final Hub left = new Hub(), right = new Hub();
-    private final DualServoLift lift = new DualServoLift(left.servo(0), right.servo(0),
-            Lift.LEFT_REVERSED, Lift.RIGHT_REVERSED);
+    public static final class Rig {
+        private final Hub left = new Hub(), right = new Hub();
+        public final DualServoLift lift = new DualServoLift(left.servo(0), right.servo(0),
+                Lift.LEFT_REVERSED, Lift.RIGHT_REVERSED);
+
+        public void assertOutputs(int writes, double logical) {
+            assertEquals("", lift.fault());
+            assertEquals(writes, left.writes);
+            assertEquals(writes, right.writes);
+            assertEquals(logical, left.position, 0);
+            assertEquals(1 - logical, right.position, 0);
+            assertEquals(500 + 2000 * logical, lift.pulseUs(0), 0);
+            assertEquals(2500 - 2000 * logical, lift.pulseUs(1), 0);
+        }
+    }
+
+    private final Rig rig = new Rig();
+    private final Hub left = rig.left, right = rig.right;
+    private final DualServoLift lift = rig.lift;
 
     @Test public void rejectsDuplicatePhysicalPortAndWrongPort() {
         assertThrows(IllegalArgumentException.class,

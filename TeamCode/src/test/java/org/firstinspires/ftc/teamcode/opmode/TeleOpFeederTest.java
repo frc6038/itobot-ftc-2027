@@ -1,0 +1,136 @@
+package org.firstinspires.ftc.teamcode.opmode;
+
+import static org.junit.Assert.*;
+
+import org.firstinspires.ftc.teamcode.auto.ShotLock;
+import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystemTest.Rig;
+import org.firstinspires.ftc.teamcode.vision.TargetObservation;
+import org.junit.Test;
+
+public class TeleOpFeederTest {
+    private final Rig rig = new Rig();
+    private final ShotLock lock = new ShotLock("RED", 0, 1, 3);
+
+    private static TargetObservation frame(int ms) {
+        return new TargetObservation(true, "RED SCORING", 2, 0, 0, ms * 1000000L);
+    }
+
+    private void ready() {
+        rig.sample(20, 1000, 1100);
+        rig.sample(220, 1000, 1100);
+        assertTrue(rig.shooter.gate.ready);
+    }
+
+    private void command(
+            boolean request,
+            boolean lb,
+            ShotLock calibrated,
+            TargetObservation target,
+            boolean still,
+            int ms,
+            boolean expected) {
+        assertEquals(
+                expected,
+                BaseTeleOp.commandFeeder(
+                        rig.shooter, request, lb, calibrated, target, still, ms * 1000000L));
+        rig.assertFeed(expected);
+    }
+
+    private void assisted(int ms, boolean expected) {
+        rig.sample(ms, 1000, 1100);
+        command(true, true, lock, frame(ms), true, ms, expected);
+    }
+
+    private void acquire() {
+        ready();
+        assisted(240, false);
+        assisted(320, false);
+        assisted(400, true);
+    }
+
+    @Test
+    public void manualNeedsNoCameraButBothMotorsMustSettleAndRecover() {
+        rig.sample(20, 1000, 1100);
+        command(true, false, null, TargetObservation.NONE, false, 20, false);
+        rig.sample(220, 1000, 1100);
+        command(true, false, null, TargetObservation.NONE, false, 220, true);
+        rig.sample(240, 900, 1100);
+        command(true, false, null, TargetObservation.NONE, false, 240, false);
+        rig.sample(260, 1000, 1100);
+        command(true, false, null, TargetObservation.NONE, false, 260, false);
+        rig.sample(460, 1000, 1100);
+        command(true, false, lock, frame(100), false, 460, true);
+        rig.sample(480, 1000, 900);
+        command(true, false, lock, frame(480), true, 480, false);
+    }
+
+    @Test
+    public void onlyExplicitMainRtWithoutLtMayRequestFeed() {
+        ready();
+        assertTrue(BaseTeleOp.rtOnly(0, 1));
+        for (double[] triggers :
+                new double[][] {{0, 0}, {1, 0}, {1, 1}, {0, .1}, {0, Double.NaN}}) {
+            boolean request = BaseTeleOp.rtOnly(triggers[0], triggers[1]);
+            assertFalse(request);
+            command(request, false, null, TargetObservation.NONE, true, 220, false);
+        }
+        command(
+                TeleOpProfile.TEST.feederPower(BaseTeleOp.rtOnly(0, 1)) > 0,
+                false,
+                null,
+                TargetObservation.NONE,
+                true,
+                220,
+                false);
+        command(true, true, null, frame(220), true, 220, false);
+    }
+
+    @Test
+    public void lostStaleOrUnsettledAssistanceNeverFallsBackToManual() {
+        acquire();
+        command(true, true, lock, frame(400), true, 501, false);
+        assisted(520, false);
+        assisted(600, false);
+        assisted(680, true);
+        command(true, true, lock, TargetObservation.NONE, true, 690, false);
+        assisted(700, false);
+        assisted(780, false);
+        assisted(860, true);
+        command(true, true, lock, frame(870), false, 870, false);
+    }
+
+    @Test
+    public void releasingRtOrChangingModeInvalidatesOldLock() {
+        acquire();
+        command(false, true, lock, frame(420), true, 420, false);
+        assisted(440, false);
+        assisted(520, false);
+        assisted(600, true);
+        command(true, false, lock, TargetObservation.NONE, false, 610, true);
+        assisted(620, false);
+    }
+
+    @Test
+    public void assistedDipAndEncoderFaultCutPhysicalOutput() {
+        acquire();
+        rig.sample(420, 1000, 900);
+        command(true, true, lock, frame(420), true, 420, false);
+        rig.sample(440, 1000, 1100);
+        assisted(640, false);
+        assisted(720, false);
+        assisted(800, true);
+        rig.sample(820, Double.NaN, 1100);
+        command(true, false, lock, frame(820), true, 820, false);
+        rig.assertStopped();
+    }
+
+    @Test
+    public void stopCancelsBothModesEvenWithRtHeld() {
+        acquire();
+        rig.shooter.stop();
+        rig.assertStopped();
+        command(true, true, lock, frame(420), true, 420, false);
+        command(true, false, null, TargetObservation.NONE, true, 420, false);
+        rig.assertStopped();
+    }
+}

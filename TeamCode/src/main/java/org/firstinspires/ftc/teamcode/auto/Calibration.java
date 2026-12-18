@@ -27,7 +27,7 @@ final class Calibration {
             redCompetitionApproved,
             parkingVerified,
             aimVerified,
-            deployUpVerified;
+            deployDownVerified;
     double forwardMetersPerTick = NaN, lateralMetersPerTick = NaN, maxTicksPerSecond = NaN;
     double massKg = NaN, forwardIps = NaN, lateralIps = NaN, forwardDecel = NaN, lateralDecel = NaN;
     double aimOffsetRad = NaN, minRangeMeters = NaN, maxRangeMeters = NaN;
@@ -123,7 +123,7 @@ final class Calibration {
                 && (!flowerTestApproved
                         || !capacityLimited
                         || !exitVerified
-                        || !deployUpVerified
+                        || !deployDownVerified
                         || deployMs <= 0
                         || deployMs >= DEPLOY.limit
                         || retractMs <= 0

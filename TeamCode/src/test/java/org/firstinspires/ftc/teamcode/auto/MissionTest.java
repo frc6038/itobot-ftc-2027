@@ -4,6 +4,7 @@ import static org.firstinspires.ftc.teamcode.auto.Mission.Mode.*;
 import static org.firstinspires.ftc.teamcode.auto.Mission.Stage.*;
 import static org.junit.Assert.*;
 
+import org.firstinspires.ftc.teamcode.mechanisms.lift.DualServoLiftTest;
 import org.firstinspires.ftc.teamcode.vision.TargetObservation;
 import org.junit.Test;
 
@@ -19,7 +20,7 @@ public class MissionTest {
                                                 c.redCompetitionApproved =
                                                         c.parkingVerified =
                                                                 c.aimVerified =
-                                                                        c.deployUpVerified = true;
+                                                                        c.deployDownVerified = true;
         c.forwardMetersPerTick = c.lateralMetersPerTick = .001;
         c.maxTicksPerSecond = 5000;
         c.massKg = 10;
@@ -106,6 +107,53 @@ public class MissionTest {
         assertEquals(2, p.interrupted);
         assertFalse(p.feed);
         assertEquals(DONE, p.stage);
+    }
+
+    @Test
+    public void deploymentDirectionNeedsIndependentOperatorApproval() {
+        c.deployDownVerified = false;
+        assertFalse(c.mayArm(FLOWER, true, true, true));
+        assertFalse(c.mayArm(COMPETITION, true, true, true));
+        assertTrue(c.permitted(PRELOAD));
+    }
+
+    @Test
+    public void liftOutputsHoldDownUntilClearThenSettleUpBeforeP4() {
+        DualServoLiftTest.Rig rig = new DualServoLiftTest.Rig();
+        rig.lift.confirmHardware();
+        rig.lift.startDirect(false, false);
+        m.start();
+        advance(100);
+        burst(110);
+        advance(800);
+        assertEquals(FACE, m.stage);
+        assertFalse(AutoBase.commandLift(m.stage, rig.lift));
+        advance(900);
+        assertEquals(DEPLOY, m.stage);
+        assertTrue(AutoBase.commandLift(m.stage, rig.lift));
+        rig.assertOutputs(1, 0);
+        long t = 900 + c.deployMs;
+        for (Mission.Stage step :
+                new Mission.Stage[] {APPROACH, LEFT, RIGHT, CENTER, LEFT, RIGHT, CENTER, RETREAT}) {
+            advance(t);
+            assertEquals(step, m.stage);
+            assertFalse(AutoBase.commandLift(m.stage, rig.lift));
+            rig.assertOutputs(1, 0);
+            t += 100;
+        }
+        m.tick(t, false, false, false, "");
+        assertEquals(RETREAT, m.stage);
+        rig.assertOutputs(1, 0);
+        advance(t + 100);
+        assertEquals(RETRACT, m.stage);
+        assertTrue(AutoBase.commandLift(m.stage, rig.lift));
+        rig.assertOutputs(2, 1);
+        advance(t + 100 + c.retractMs - 1);
+        assertEquals(RETRACT, m.stage);
+        advance(t + 100 + c.retractMs);
+        assertEquals(P4, m.stage);
+        assertFalse(AutoBase.commandLift(m.stage, rig.lift));
+        rig.assertOutputs(2, 1);
     }
 
     @Test
