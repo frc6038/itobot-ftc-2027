@@ -41,26 +41,39 @@ public final class RobotConfig {
         public static final String RIGHT_NAME = "shooterRight";
         public static final String FEEDER_NAME = "feeder";
         public static final double POWER = 0.95;
+        // Baseline POWER is for unloaded diagnostics only. Promote measured pairs explicitly.
+        public static final double LEFT_TPS = Double.NaN, RIGHT_TPS = Double.NaN;
+        public static final boolean VALIDATED = false;
+        public static final double TOLERANCE = .03, RECOVERY = .05;
+        public static final long SETTLE_MS = 200, RESPONSE_MS = 500, TRACKING_MS = 4000;
+        // Optional native P,I,D,F overrides in SDK units. Null retains controller defaults.
+        public static final double[] LEFT_PIDF = null, RIGHT_PIDF = null;
         public static final DcMotor.Direction LEFT_DIRECTION = DcMotor.Direction.FORWARD;
         public static final DcMotor.Direction RIGHT_DIRECTION = DcMotor.Direction.REVERSE;
         public static final DcMotor.Direction FEEDER_DIRECTION = DcMotor.Direction.REVERSE;
     }
 
-    public static final class TimedAuto {
-        public static final double SPINUP_SECONDS = 3.0;
-        public static final double SHOOT_SECONDS = 5.0;
-        public static final double REVERSE_POWER = 1.0;
-        public static final double REVERSE_SECONDS = 0.8;
-        public static final double RIGHT_TURN_POWER = 1.0;
-        public static final double RIGHT_TURN_MIN_POWER = 0.40;
-        public static final double RIGHT_TURN_KP = 0.025; // Power per degree of remaining error.
-        public static final double RIGHT_TURN_TOLERANCE_DEGREES = 2.0;
-        public static final double RIGHT_TURN_DEGREES = 90.0;
-        public static final double RIGHT_TURN_TIMEOUT_SECONDS = 4.0;
-        public static final double TURN_BRAKE_SECONDS = 0.25;
-        public static final double FORWARD_POWER = 0.90;
-        public static final double FORWARD_SECONDS = 1.5;
+    public static final class Lift {
+        public static final boolean COMPETITION_ENABLED = true;
+        public static final boolean DISCONNECTED_BENCH_TEST = false;
+        // Operator confirmed both endpoints and the full path under load on this assembly.
+        public static final boolean ASSEMBLED_TRAVEL_VERIFIED = true;
+        // Shared direct targets for Main and Test TeleOp.
+        public static final double TEST_UP = 1.0;
+        public static final double TEST_DOWN = 0.0;
+        public static final String LEFT_NAME = "flowerLiftLeft";
+        public static final String RIGHT_NAME = "flowerLiftRight";
+        public static final int LEFT_SERVO_PORT = 0;
+        public static final int RIGHT_SERVO_PORT = 0;
+        public static final boolean LEFT_REVERSED = false;
+        public static final boolean RIGHT_REVERSED = true;
+        // Only applied after operator verification of both DS3230 180 degree units.
+        public static final double MIN_PULSE_US = 500;
+        public static final double MAX_PULSE_US = 2500;
+        public static final double DEGREES_PER_SECOND = 30;
+        public static final double FINE_DEGREES_PER_SECOND = 5;
     }
+
 
     public static final class Imu {
         public static final String NAME = "imu";

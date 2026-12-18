@@ -10,6 +10,22 @@ import org.firstinspires.ftc.teamcode.config.RobotConfig;
 /** Universal FTC IMU implementation configured once from RobotConfig. */
 public final class RevImuHeadingSource implements HeadingSource {
     private final IMU imu;
+    private final boolean initialized;
+    private long lastAcquisition, lastChange;
+
+    /** Reject failed initialization and frozen packets for autonomous use. */
+    public double checkedHeadingRadians(long now) {
+        if (!initialized) return Double.NaN;
+        org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles packet =
+                imu.getRobotYawPitchRollAngles();
+        long stamp = packet.getAcquisitionTime();
+        if (stamp <= 0 || stamp < lastAcquisition) return Double.NaN;
+        if (stamp != lastAcquisition) {
+            lastAcquisition = stamp;
+            lastChange = now;
+        }
+        return now - lastChange > 250_000_000L ? Double.NaN : packet.getYaw(AngleUnit.RADIANS);
+    }
 
     public RevImuHeadingSource(HardwareMap hardwareMap) {
         this(hardwareMap, RobotConfig.Imu.NAME, new RevHubOrientationOnRobot(
@@ -18,7 +34,7 @@ public final class RevImuHeadingSource implements HeadingSource {
 
     public RevImuHeadingSource(HardwareMap hardwareMap, String name, RevHubOrientationOnRobot orientation) {
         imu = hardwareMap.get(IMU.class, name);
-        imu.initialize(new IMU.Parameters(orientation));
+        initialized = imu.initialize(new IMU.Parameters(orientation));
     }
 
     @Override

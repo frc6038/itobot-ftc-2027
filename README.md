@@ -2,7 +2,7 @@
 
 Team 6038 ITOBOT's 2026–2027 BIOBUZZ robot platform, built on the official FTC SDK 12.0 base.
 
-Team-owned code lives in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode`. The platform provides a pure, tested mecanum drive core; REV hardware adapters; OTOS localization; target-relative AprilTag vision; and standalone bring-up diagnostics. It includes the current TeleOp mechanisms and camera aiming; autonomous routines remain future work.
+Team-owned code lives in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode`. Competition code uses FTC SDK 12.0.0, Java, Pedro Core 2.1.2 and the shared REV drive, shooter and DS3230 adapters. OTOS is optional.
 
 Start with [Architecture](docs/ARCHITECTURE.md), [Hardware and calibration](docs/HARDWARE.md), [branching](docs/BRANCHING.md), and [milestones](docs/MILESTONES.md). Before powering a drivetrain, run **ITOBOT Diag: Drive Motor Direction** with wheels clear of the floor.
 
@@ -15,10 +15,13 @@ The upstream SDK is deliberately left intact. To update it, add the official FTC
 Bu proje FTC BIOBUZZ robotunun Android Studio projesidir. Ana sürüş modu **ITOBOT: Main TeleOp** adını taşır. Android Studio'da TeamCode uygulamasını Control Hub'a yükleyin; Driver Station üzerinden bu modu seçin.
 
 - Sol çubuk robotun önüne göre ileri/geri ve yana hareket ettirir; sağ çubuk döndürür. RB hassas sürüştür, B yön tutmayı açar ve A IMU yönünü sıfırlar.
-- START ile iki shooter tam güçte ve zıt yönlerde çalışmaya başlar. LT basılıyken intake, RT basılıyken intake ve feeder çalışır. LT ve RT birlikte basılıysa ikisi durur. STOP ile motorlar durur.
+- Ölçülen hızlar onaylandıktan sonra START iki atıcının bağımsız hız denetimini başlatır. LT yalnız intake, RT intake ve besleme isteğidir. Besleyici ancak iki atıcı da hazırken çalışır. LT ve RT birlikte basılıysa ikisi durur. STOP ile motorlar durur.
 - Webcam Robot Configuration'da `Webcam 1` olarak tanımlanmalı, dik ve atış yönüne bakmalıdır. INIT sırasında gamepad 1 D-pad sol ile RED, sağ ile BLUE seçilir. İttifak seçilmeden otomatik nişan çalışmaz.
 - LB basılıyken kamera seçilen ittifakın puanlanabilir CELL AprilTag grubuna yatay yönde döner. Sol çubukla sürüş devam eder; sağ çubuğu oynatmak otomatik dönüşü bırakır. Hedef görünmezse otomatik dönüş durur. Kamera yoksa manuel sürüş kullanılabilir.
 - Kamera CELL grubunun adını ve roll açısını kontrol eder; yukarı dönük olduğu değerlendirilen hedefi seçer. Değerler kamera montajı ve robot üzerinde ayar gerektirir. Bu özellik otomatik ateş etmez, mesafe ayarlamaz ve hedefi aramak için robotu döndürmez.
+- **ITOBOT: Lift Position Test** yalnızca konum servolarını kullanır. Control Hub servo 0 `flowerLiftLeft`, Expansion Hub servo 0 `flowerLiftRight`. İki bağlantı kolunu sökün, model ve beslemeyi doğrulayın. [Kalibrasyon adımlarını](docs/HARDWARE.md#dual-positional-lift) izleyin.
+- **ITOBOT: Main TeleOp** ve **ITOBOT: Test TeleOp** aynı lift kontrollerini kullanır. INIT ve START konum komutu göndermez. START sırasında basılıysa X ve Y’yi bırakın. Gamepad 1 X iki servoya doğrudan UP (1,0), Y DOWN (0,0) komutu verir. İki tuş birlikte veya serbestken son hedef korunur. Operatör bağlı mekanizmanın iki ucunu ve tüm hareketini yarışma yükü altında doğruladı.
+- Test TeleOp’ta shooter ve feeder kapalıdır. RT yalnızca intake’i çalıştırır.
 
 | Expansion Hub motor portu (önerilen) | Robot Configuration adı |
 | --- | --- |
@@ -29,31 +32,29 @@ Bu proje FTC BIOBUZZ robotunun Android Studio projesidir. Ana sürüş modu **IT
 
 Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidir; kod port numarasına değil bu adlara bakar. Sürüş motorları `frontLeft`, `frontRight`, `rearLeft`, `rearRight` ve IMU `imu` adlarını kullanır. Ayrıntılar ve kamera kalibrasyonu için [donanım rehberine](docs/HARDWARE.md) bakın.
 
-İlk denemede robotu sabitleyip tekerlekleri yerden kaldırın ve atış alanını boş tutun. Shooter'lar START ile hemen çalışır. Kamera ve nişan yönü gerçek robotta doğrulanmalıdır. FLOWER'dan toplama ve atış otonomu henüz uygulanmadı.
+## Yarışma sürümü ve kilitler
 
----
-## Süre bazlı otonom denemesi
+**İlk derlemede Main atıcı ve besleyici kilitli.** `RobotConfig.Shooter` içindeki iki hedef tick/s cinsinden ölçülüp `VALIDATED` onaylanana kadar sürüş, intake ve lift kullanılabilir. Yarışmada açık çevrime dönüş yoktur. Eski Timed Shoot Test kaldırıldı.
 
-Driver Station otonom listesinden **ITOBOT: Timed Shoot Test** seçin. INIT sırasında motorlar
-durur; START ile şu sıra başlar:
+| Driver Station adı | Gamepad 1 ve başlangıç koşulu |
+|---|---|
+| ITOBOT: Shooter RPM Tuning | Boş mekanizma. Önce tümünü bırakın. LB+RB ile birlikte X düşük güç kontrolü, A referans, Y yapılandırılan hız. Basılı tutun. B veya bırakma durdurur. |
+| ITOBOT: Drive Encoder Diagnostic | Tekerlekler havada. LB+RB ile X sol ön, Y sağ ön, A sol arka, B sağ arka. Her deneme arasında bırakın. |
+| ITOBOT: Auto Preload | RED, önceden elle hizalı, sabit. Menzil, ofset, besleme süresi ve atıcı onayı gerekir. |
+| ITOBOT: Path Test | Seçilen tek etap. INIT ekranındaki başlangıç pozuna yerleştirin. |
+| ITOBOT: Flower Maneuver Test | P2 başlangıcı. Atıcı kapalı. Lift ve intake çalışabilir. |
+| ITOBOT: Auto Competition | Yalnızca doğrulanmış RED profili. START görevi başlatır. STOP her aşamada motorları durdurur. |
 
-| Aşama | Süre | Komut |
-| --- | --- | --- |
-| Shooter hızlanması | 3 s | İki shooter mevcut `RobotConfig.Shooter.POWER` değerinde (%95) |
-| Topları atma | 5 s | Shooter açık, intake ve feeder %100 |
-| Geri sürüş | 0,8 s | Sürüş %100; shooter, intake ve feeder durur |
-| Sağa dönüş | IMU ile 90° | Açı hatasına göre %40–100 güç; ±2° içinde 0,25 s durabilirse tamamlanır; 4 s zaman aşımı |
-| Dönüş freni | 0,25 s | Sürüş motorları BRAKE ile durur |
-| Düz ilerleme | 1,5 s | Sürüş %90 |
-| Bitiş | — | Tüm motorlar durur |
+Otonom girişleri listelenir ancak varsayılan yapılandırmada START hareket başlatmaz. `auto/Calibration.java` ölçümleri ve doğrulama anahtarlarını içerir. İlk profil `IMU_VISION_TIMED` ve hareket tablosu boştur. Hedef profil `DRIVE_ENCODER_IMU_VISION`. Profil çalışma sırasında değişmez. [Ölçüm, rota ve kabul sırası](docs/HARDWARE.md#competition-acceptance).
 
-Süreler ve sürüş güçleri `RobotConfig.TimedAuto` içinde ayarlanır. STOP her aşamada
-motorları durdurur. Dönüş IMU ile ölçülür; düz sürüşte kamera veya encoder ile rota düzeltmesi yapılmaz;
-FLOWER'ın yerini bilmez ve belirli bir mesafe veya dönüş açısı garanti etmez.
-Robot başlangıçta atış yönüne elle yerleştirilmelidir. IMU montaj yönü RobotConfig.Imu ile
-eşleşmelidir. Hedefe yaklaştıkça güç azalır, tolerans içinde sıfırlanır; fazla dönüşte
-ters yönde düzeltir. Minimum %40 düzeltme gücü bazı robotlarda salınım yapabilir;
-gerçek son açı ve kazanç sahada ayarlanmalıdır. FLOWER'dan otomatik top alma henüz eklenmedi.
+```sh
+./scripts/test-servo-isolated.sh
+./gradlew :TeamCode:testDebugUnitTest
+./gradlew :TeamCode:assembleDebug
+git diff --check
+```
+
+Yalnızca doğru cihazı doğruladıktan sonra elle yükleme komutu `adb install -r TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`.
 
 ## FTC SDK notice
 

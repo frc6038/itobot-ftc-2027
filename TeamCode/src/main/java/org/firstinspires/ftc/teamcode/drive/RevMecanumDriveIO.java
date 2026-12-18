@@ -13,6 +13,15 @@ public final class RevMecanumDriveIO implements DriveIO {
     private final DcMotorEx frontRight;
     private final DcMotorEx rearLeft;
     private final DcMotorEx rearRight;
+    private final DcMotorEx[] motors;
+
+    public int[] positions() {
+        int[] values = new int[4];
+        for (int i = 0; i < 4; i++) values[i] = motors[i].getCurrentPosition();
+        return values;
+    }
+
+    public double velocity(int i) { return motors[i].getVelocity(); }
 
     public RevMecanumDriveIO(HardwareMap hardwareMap) {
         this(hardwareMap, RobotConfig.Drive.FRONT_LEFT_NAME, RobotConfig.Drive.FRONT_RIGHT_NAME,
@@ -30,6 +39,8 @@ public final class RevMecanumDriveIO implements DriveIO {
         frontRight = hardwareMap.get(DcMotorEx.class, frontRightName);
         rearLeft = hardwareMap.get(DcMotorEx.class, rearLeftName);
         rearRight = hardwareMap.get(DcMotorEx.class, rearRightName);
+        motors = new DcMotorEx[]{frontLeft, frontRight, rearLeft, rearRight};
+        stop();
         configure(frontLeft, frontLeftDirection, useEncoders);
         configure(frontRight, frontRightDirection, useEncoders);
         configure(rearLeft, rearLeftDirection, useEncoders);
@@ -52,6 +63,10 @@ public final class RevMecanumDriveIO implements DriveIO {
 
     @Override
     public void stop() {
-        setWheelSpeeds(WheelSpeeds.STOP);
+        try { frontLeft.setPower(0); } finally {
+            try { frontRight.setPower(0); } finally {
+                try { rearLeft.setPower(0); } finally { rearRight.setPower(0); }
+            }
+        }
     }
 }
