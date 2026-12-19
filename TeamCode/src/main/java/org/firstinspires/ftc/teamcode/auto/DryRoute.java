@@ -34,7 +34,7 @@ final class DryRoute {
     private double previousYaw, pivotX, pivotY;
     double frontCommonTicks, peakCommonTicks, scrubSpreadM;
     private double lineHeading;
-    private final int[] pivotTravel = new int[3];
+    private final int[] pivotTravel = new int[3], poweredTravel = new int[3];
     int path, direction = 1;
     double x, y, heading, progress, error, steering;
     String fault = "";
@@ -95,6 +95,7 @@ final class DryRoute {
         if (enabled) {
             frontCommonTicks = 0;
             java.util.Arrays.fill(pivotTravel, 0);
+            java.util.Arrays.fill(poweredTravel, 0);
         }
         pivoting = enabled;
         pivotX = x;
@@ -124,6 +125,10 @@ final class DryRoute {
     }
 
     void sample(int[] ticks, double yaw) {
+        sample(ticks, yaw, true);
+    }
+
+    void sample(int[] ticks, double yaw, boolean powered) {
         if (path == 0 || !fault.isEmpty()) return;
         if (localized) {
             double dh = normalizeRadians(yaw - previousYaw);
@@ -140,9 +145,14 @@ final class DryRoute {
                 ds = pivotDs;
                 frontCommonTicks += common;
                 peakCommonTicks = Math.max(peakCommonTicks, Math.abs(frontCommonTicks));
-                int max = 0;
+                int max = 0, maxPowered = 0;
                 for (int i = 0; i < 3; i++) {
-                    pivotTravel[i] += Math.abs(ticks[i] - previous[i]);
+                    int travel = Math.abs(ticks[i] - previous[i]);
+                    pivotTravel[i] += travel;
+                    // Still wheels cannot be stalled by a zero command. Keep
+                    // all samples for the independent displacement/travel caps.
+                    if (powered) poweredTravel[i] += travel;
+                    maxPowered = Math.max(maxPowered, poweredTravel[i]);
                     max = Math.max(max, pivotTravel[i]);
                 }
                 // Policy bounds, not a model of centre displacement. Allow front
@@ -151,9 +161,9 @@ final class DryRoute {
                 if (Math.abs(frontCommonTicks) > Math.min(180, 40 + .06 * front))
                     fault = "Pivot front common travel";
                 else if (max > 3000) fault = "Pivot wheel travel";
-                else if (max > 120) {
+                else if (maxPowered > 120) {
                     for (int i = 0; i < 3; i++)
-                        if (pivotTravel[i] * 6 < max) fault = "Pivot stalled encoder " + i;
+                        if (poweredTravel[i] * 6 < maxPowered) fault = "Pivot stalled encoder " + i;
                 }
             }
             x += ds * Math.cos(heading + dh / 2);

@@ -141,6 +141,45 @@ public class SafeMissionTest {
         assertEquals("PARTIAL", run.m.scoring);
     }
 
+    @Test public void boundedRearNoiseAllowsVisionLockFeedAndDeparture() {
+        Run run = new Run(.265 / 387.75);
+        run.until(AIM);
+        for (int i = 0; i < 300 && run.m.stage == AIM; i++) {
+            run.mismatch = i % 2 == 0 ? 2 : -2;
+            run.step();
+        }
+        assertEquals(run.m.reason, DEPART, run.m.stage);
+        assertEquals(PRELOAD, run.m.pulses);
+        assertFalse(run.m.feed);
+        run.parked();
+    }
+
+    @Test public void sustainedRollRearDriftAndSlowYawBlockSettling() {
+        for (int kind = 0; kind < 3; kind++) {
+            Run run = new Run(.265 / 387.75);
+            run.until(REAR_TURN);
+            while (run.m.stage == REAR_TURN && !run.m.motion.braking) run.step();
+            for (int i = 0; i < 30; i++) {
+                if (kind == 0) { run.l++; run.r++; }
+                if (kind == 1) run.mismatch++;
+                if (kind == 2) run.yaw += .0008; // Below the old per-loop yaw bound.
+                run.step();
+                assertEquals(run.m.reason, REAR_TURN, run.m.stage);
+                assertSame(WheelSpeeds.STOP, run.m.output);
+                assertFalse(run.m.feed);
+            }
+        }
+    }
+
+    @Test public void poweredOrHighRateSamplesResetQuietWindow() {
+        MotionPrimitive.PivotRest rest = new MotionPrimitive.PivotRest();
+        int[] enc = new int[3];
+        assertTrue(rest.moved(enc, 0, 0, .02, WheelSpeeds.STOP));
+        assertFalse(rest.moved(enc, 0, 0, .02, WheelSpeeds.STOP));
+        assertTrue(rest.moved(enc, 0, 0, .02, AutoDrive.mix(0, .1)));
+        assertTrue(rest.moved(enc, .0049, .0049, .02, WheelSpeeds.STOP));
+    }
+
     @Test public void interruptedVisionTurnSettlesBeforeDeparture() {
         Run run = new Run();
         run.until(AIM);
@@ -159,6 +198,11 @@ public class SafeMissionTest {
         run.step();
         assertEquals(SETTLE, run.m.stage);
         assertSame(WheelSpeeds.STOP, run.m.output);
+        for (int i = 0; i < 40 && run.m.stage == SETTLE; i++) {
+            run.mismatch = i % 2;
+            run.step();
+        }
+        assertEquals(DEPART, run.m.stage);
         run.parked();
         assertEquals(0, run.m.attempts);
     }

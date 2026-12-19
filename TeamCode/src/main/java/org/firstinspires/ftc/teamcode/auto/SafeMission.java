@@ -47,6 +47,7 @@ final class SafeMission {
     final VisionCross vision = new VisionCross(0, VisionCross.Frame.CAMERA,
             VisionMount.UNKNOWN, VisionMount.UNKNOWN, 0);
     private final ShotLock lock;
+    private final MotionPrimitive.PivotRest pivotRest = new MotionPrimitive.PivotRest();
     private final long start;
     private final int[] prior = new int[3], reverseTicks = new int[3];
     long departureMs = -1;
@@ -173,6 +174,7 @@ final class SafeMission {
     }
 
     void step(long now, int[] ticks, double imu, TargetObservation raw, boolean ready, String scoringFault) {
+        WheelSpeeds previousOutput = output;
         output = WheelSpeeds.STOP;
         if (done()) return;
         if (now < start || elapsed(now) >= BUDGET) { abort("Deadline"); return; }
@@ -182,16 +184,17 @@ final class SafeMission {
         }
         if (last != 0) {
             double dt = (now - last) * 1e-9;
-            double dh = Math.abs(normalizeRadians(imu - yaw));
-            if (!(dt > 0 && dt <= .1) || dh > 5 * dt + .015) {
+            double dh = normalizeRadians(imu - yaw);
+            if (!(dt > 0 && dt <= .1) || Math.abs(dh) > 5 * dt + .015) {
                 abort("Loop gap or IMU jump");
                 return;
             }
-            if (dh > .002 || !Arrays.equals(prior, ticks)) stillSince = now;
             int pair = ticks[0] - ticks[2];
             // On lines the left encoders should agree. During
             // commanded scrub Turn checks each wheel against its own direction.
             boolean straight = stage == P1 || stage == P2 || stage == PARK;
+            if (straight ? Math.abs(dh) > .002 || !Arrays.equals(prior, ticks)
+                    : pivotRest.moved(ticks, imu, dh, dt, previousOutput)) stillSince = now;
             if (straight && Math.abs((long)(pair - (prior[0] - prior[2]))) > 1500 * dt + 4) {
                 abort("FL/RL disagreement");
                 return;
@@ -208,7 +211,7 @@ final class SafeMission {
                 }
             }
         } else stillSince = now;
-        route.sample(ticks, imu);
+        route.sample(ticks, imu, MotionPrimitive.PivotRest.powered(previousOutput));
         if (!route.fault.isEmpty()) { abort(route.fault); return; }
         System.arraycopy(ticks, 0, prior, 0, 3);
         yaw = imu;

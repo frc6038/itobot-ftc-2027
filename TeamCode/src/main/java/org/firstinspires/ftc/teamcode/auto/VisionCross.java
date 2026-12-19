@@ -39,6 +39,7 @@ final class VisionCross {
     private final int[] prior = new int[3], check = new int[3], distance = new int[3];
     private long start, acquiredAfter, last, stillSince, lastFrame, checkTime;
     final int[] visionTravel = new int[3];
+    private final MotionPrimitive.PivotRest pivotRest = new MotionPrimitive.PivotRest();
     private double yaw, commandYaw, headingTravel, stillYaw, yawRate;
     private int corrections, turns, previousDirection;
     private boolean reversed;
@@ -182,7 +183,9 @@ final class VisionCross {
         headingTravel += Math.abs(dh);
         if (headingTravel > Math.toRadians(35)) return targetFailure("Vision heading limit");
         yawRate += dt / (.07 + dt) * (dh / dt - yawRate);
-        if (Math.abs(dh) > .002 || Math.abs(yawRate) > .05
+        if (allowScrub) {
+            if (pivotRest.moved(ticks, yaw, dh, dt, output)) stillSince = now;
+        } else if (Math.abs(dh) > .002 || Math.abs(yawRate) > .05
                 || Math.abs(AngleMath.normalizeRadians(yaw - stillYaw)) > .005) {
             stillSince = now;
             stillYaw = yaw;
@@ -199,7 +202,7 @@ final class VisionCross {
             if (power != 0 && Math.signum(power) * (ticks[i] - check[i]) < -5)
                 return abort("Reversed vision encoder " + i);
             if (distance[i] > 500) return targetFailure("Vision encoder limit " + i);
-            if (delta != 0) stillSince = now;
+            if (!allowScrub && delta != 0) stillSince = now;
         }
         if (output.frontLeft * output.frontRight < 0
                 && Math.signum(output.frontLeft) * AngleMath.normalizeRadians(yaw - commandYaw) > .04)

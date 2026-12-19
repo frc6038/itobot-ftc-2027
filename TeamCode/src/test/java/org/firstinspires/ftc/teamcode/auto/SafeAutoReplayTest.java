@@ -12,8 +12,9 @@ import org.firstinspires.ftc.teamcode.drive.AutoDrive;
 import org.firstinspires.ftc.teamcode.vision.TargetObservation;
 import org.junit.Test;
 
-/** Hub session 1797711089977. No raw shaft or tag measurements were logged. */
+/** Replay sampled Hub drive data. Scoring inputs are simulated separately. */
 public class SafeAutoReplayTest {
+    private static final long START_NS = 1_000_000_000L;
     private static final double SCALE = .265 / 387.75;
     private static final String FAULT = "Invalid/reversed right encoder";
 
@@ -23,8 +24,12 @@ public class SafeAutoReplayTest {
     }
 
     private void replay(String first, String end, Sample sample) throws IOException {
+        replay("/safe-e49738e.csv", first, end, false, sample);
+    }
+
+    private void replay(String file, String first, String end, boolean jitter, Sample sample) throws IOException {
         try (BufferedReader in = new BufferedReader(new InputStreamReader(
-                getClass().getResourceAsStream("/safe-e49738e.csv"), StandardCharsets.UTF_8))) {
+                getClass().getResourceAsStream(file), StandardCharsets.UTF_8))) {
             in.readLine();
             long start = 0, last = 0;
             int[] prior = new int[3];
@@ -35,7 +40,7 @@ public class SafeAutoReplayTest {
                 if (last == 0 && !first.equals(v[1])) continue;
                 long stamp = Long.parseLong(v[0]);
                 if (last == 0) start = stamp - Long.parseLong(v[6]) * 1_000_000L;
-                long now = stamp - start + 1_000_000_000L;
+                long now = stamp - start + START_NS;
                 int[] enc = {Integer.parseInt(v[2]), Integer.parseInt(v[3]), Integer.parseInt(v[4])};
                 double yaw = Double.parseDouble(v[5]);
                 if (last != 0) {
@@ -47,6 +52,9 @@ public class SafeAutoReplayTest {
                         int[] mid = new int[3];
                         for (int i = 0; i < 3; i++)
                             mid[i] = prior[i] + (int)Math.round((enc[i] - prior[i]) * fraction);
+                        // Stress only gaps between the recorded stopped-turn samples.
+                        // The original rows do not include individual loop fluctuations.
+                        if (jitter && t - START_NS >= 10_149_000_000L && n % 2 == 1) mid[2]++;
                         sample.accept(t, mid, angle + normalizeRadians(yaw - angle) * fraction, false, false);
                     }
                 }
@@ -57,6 +65,32 @@ public class SafeAutoReplayTest {
                 if (v[1].equals(end)) break;
             }
         }
+    }
+
+    // Session 1797714646864-2116cc55-368a-402b-8b2b-202f956e0148.
+    @Test public void recordedRearTurnReachesAimBeforeTimeout() throws IOException {
+        rearTurn(false);
+        rearTurn(true);
+    }
+
+    private void rearTurn(boolean jitter) throws IOException {
+        SafeMission m = new SafeMission(SCALE, START_NS);
+        long[] aimMs = {-1}, lastPowered = {-1};
+        replay("/safe-49238a4.csv", "P1", "", jitter, (time, enc, yaw, fault, settling) -> {
+            if (m.stage == AIM) return;
+            if (settling) m.motion.braking = true; // Recorded P1 braking only.
+            m.step(time, enc, yaw, TargetObservation.NONE, true, "");
+            assertFalse(m.elapsed(time) + " " + m.reason, m.done());
+            if (m.output.frontLeft != 0 || m.output.frontRight != 0) lastPowered[0] = time;
+            if (m.stage == AIM) {
+                assertTrue(lastPowered[0] > START_NS && time - lastPowered[0] >= 250_000_000L);
+                aimMs[0] = m.elapsed(time);
+                assertTrue(Math.abs(normalizeRadians(m.route.heading - SafeMission.REAR)) <= SafeMission.TOL);
+            }
+        });
+        System.out.println("49238a4 rear turn jitter=" + jitter + " AIM ms=" + aimMs[0]);
+        assertEquals(m.reason, AIM, m.stage);
+        assertTrue(aimMs[0] >= 10149 && aimMs[0] < 12394);
     }
 
     @Test public void hubApproachThenSimulatedScoringOrShaftFailureAndReversePark() throws IOException {

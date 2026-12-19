@@ -13,12 +13,48 @@ abstract class MotionPrimitive {
     private long last;
     long start, stillSince, checkTime;
     private boolean initialized;
+    private PivotRest pivotRest;
+    private WheelSpeeds previousOutput = WheelSpeeds.STOP;
+
     boolean braking, settled, allowScrub;
     int sign;
     double angularRate;
     boolean done, ready;
     double position, speed, yaw, turn;
     String state = "Release controls, wait still, then hold LB+RB + up/down";
+
+    // The caller times the continuous quiet window. Bound peak-to-peak travel
+    // across it, not each delta: a slow roll must not count as standstill.
+    static final class PivotRest {
+        private final int[] origin = new int[3], low = new int[3], high = new int[3];
+        private double anchor = Double.NaN, rate;
+
+        static boolean powered(WheelSpeeds w) {
+            return w.frontLeft != 0 || w.frontRight != 0 || w.rearLeft != 0 || w.rearRight != 0;
+        }
+
+        boolean moved(int[] ticks, double heading, double dh, double dt, WheelSpeeds previous) {
+            rate += dt / (.07 + dt) * (dh / dt - rate);
+            boolean reset = powered(previous)
+                    || !Double.isFinite(anchor) || Math.abs(rate) >= .05
+                    || Math.abs(AngleMath.normalizeRadians(heading - anchor)) > .005;
+            for (int i = 0; i < 3; i++) {
+                int offset = ticks[i] - origin[i];
+                low[i] = Math.min(low[i], offset);
+                high[i] = Math.max(high[i], offset);
+                // Hub 1797714646864: stationary fronts, RL oscillating by several ticks.
+                if ((long)high[i] - low[i] > (i == 2 ? 5 : 2)) reset = true;
+            }
+            if (reset) {
+                anchor = heading;
+                for (int i = 0; i < 3; i++) {
+                    origin[i] = ticks[i];
+                    low[i] = high[i] = 0;
+                }
+            }
+            return reset;
+        }
+    }
 
     WheelSpeeds end(String reason) {
         done = true;
@@ -43,7 +79,10 @@ abstract class MotionPrimitive {
         yaw = heading;
         if (dt <= 0 || dt > .1 || Math.abs(dh) > 5 * dt + .015)
             return end("Loop gap or IMU jump");
-        if (Math.abs(dh) > .002) stillSince = now;
+        if (allowScrub) {
+            if (pivotRest == null) pivotRest = new PivotRest();
+            if (pivotRest.moved(ticks, heading, dh, dt, previousOutput)) stillSince = now;
+        } else if (Math.abs(dh) > .002) stillSince = now;
         int pairDelta = 0;
         for (int i = 0; i < prior.length; i++) {
             int delta = ticks[i] - prior[i];
@@ -53,7 +92,7 @@ abstract class MotionPrimitive {
                 return end("Reversed encoder " + i);
             if (i == 0) pairDelta += delta;
             if (i == 2) pairDelta -= delta;
-            if (delta != 0) stillSince = now;
+            if (!allowScrub && delta != 0) stillSince = now;
             if (sign != 0) travel[i] += delta;
         }
         if (!allowScrub && Math.abs(pairDelta) > 1500 * dt + 4) return end("FL/RL rate mismatch");
@@ -68,7 +107,9 @@ abstract class MotionPrimitive {
             turn += dh;
             angularRate += dt / (.07 + dt) * (dh / dt - angularRate);
         }
-        return control(now, dt);
+        WheelSpeeds result = control(now, dt);
+        if (allowScrub) previousOutput = result;
+        return result;
     }
 
     final boolean stillAtBoundary(long now, int[] ticks, double heading) {
