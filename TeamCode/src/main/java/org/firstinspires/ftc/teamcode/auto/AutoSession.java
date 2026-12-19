@@ -25,9 +25,12 @@ final class AutoSession {
     volatile String failure;
     private int records, dropped;
 
+    static File directory() {
+        return new File(org.firstinspires.ftc.robotcore.internal.system.AppUtil.FIRST_FOLDER, "itobot-auto");
+    }
+
     static AutoSession open(Object mode) {
-        AutoSession s = new AutoSession(new File(
-                org.firstinspires.ftc.robotcore.internal.system.AppUtil.FIRST_FOLDER, "itobot-auto"),
+        AutoSession s = new AutoSession(directory(),
                 BuildConfig.SOURCE_REVISION + " " + BuildConfig.BUILD_TYPE + " " + mode.getClass().getSimpleName());
         s.offer("config motors=" + Drive.FRONT_LEFT_NAME + "," + Drive.FRONT_RIGHT_NAME + ","
                 + Drive.REAR_LEFT_NAME + "," + Drive.REAR_RIGHT_NAME + " directions="

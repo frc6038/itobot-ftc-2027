@@ -20,7 +20,9 @@ public final class SafeAuto extends OpMode {
     private final VisionCross stream = new VisionCross(0, VisionCross.Frame.CAMERA,
             VisionMount.UNKNOWN, VisionMount.UNKNOWN, 0);
     private SafeMission.Mode mode = DRIVE;
-    private int inventory;
+    private SafeCalibration calibration;
+    private boolean measure, terminal;
+    private int inventory, distanceMm = SafeCalibration.REPORTED_MM;
     private boolean pressed = true, confirmed, released, armed, spinning, live;
     private long start, report, previousCycle;
     private final MotionPrimitive.Straight rest = new MotionPrimitive.Straight();
@@ -36,6 +38,10 @@ public final class SafeAuto extends OpMode {
 
     @Override public void init() {
         session = AutoSession.open(this);
+        calibration = new SafeCalibration(AutoSession.directory());
+        calibration.load();
+        session.offer("driveProfile=" + calibration.source + " ticks=" + calibration.ticks
+                + " mm=" + calibration.mm + " scale=" + calibration.scale + " reason=" + calibration.reason);
         drive = new RevMecanumDriveIO(hardwareMap);
         imu = new RevImuHeadingSource(hardwareMap);
     }
@@ -51,14 +57,27 @@ public final class SafeAuto extends OpMode {
     @Override public void init_loop() {
         int select = (gamepad1.dpad_right ? 1 : 0) - (gamepad1.dpad_left ? 1 : 0);
         int count = (gamepad1.dpad_up ? 1 : 0) - (gamepad1.dpad_down ? 1 : 0);
-        boolean input = select != 0 || count != 0 || gamepad1.y || gamepad1.b;
+        boolean input = select != 0 || count != 0 || gamepad1.y || gamepad1.b || gamepad1.x;
         if (!confirmed && !pressed && !gamepad1.b) {
-            if (select != 0) {
+            if (gamepad1.x) {
+                measure = !measure;
+                mode = DRIVE;
+                inventory = 0;
+            } else if (!measure && calibration.awaitingDistance) {
+                int step = gamepad1.left_bumper ? 100 : gamepad1.right_bumper ? 10 : 1;
+                distanceMm = Math.max(100, Math.min(600, distanceMm + count * step));
+                if (count == 0 && gamepad1.y && gamepad1.right_trigger > .8)
+                    calibration.save(distanceMm);
+            } else if (!measure && select != 0) {
                 mode = SafeMission.Mode.values()[(mode.ordinal() + select + 3) % 3];
                 inventory = 0;
             } else if (mode != DRIVE && count != 0)
                 inventory = Math.max(0, Math.min(Mission.MAX_POLLEN, inventory + count));
             else if (gamepad1.y && gamepad1.right_trigger > .8 && veto().isEmpty()) {
+                if (!measure && calibration.pendingImport && !calibration.save(SafeCalibration.REPORTED_MM)) {
+                    pressed = true;
+                    return;
+                }
                 if (mode != DRIVE) {
                     shooter = new ShooterSubsystem(hardwareMap, false);
                     camera = new VisionPortalVisionIO(hardwareMap, CAMERA_NAME, monitor);
@@ -70,38 +89,60 @@ public final class SafeAuto extends OpMode {
         pressed = input;
         if (gamepad1.b) requestOpModeStop();
         live = mode == DRIVE || confirmed && cameraLive();
-        telemetry.addData("Left/right mode, up/down verified count", "%s / %d", mode, inventory);
-        telemetry.addData("m/tick", CompetitionPathDryRun.measuredScale());
+        telemetry.addData("Mode / inventory", "%s / %d", measure ? "MEASURE" : mode.name(), inventory);
+        if (!confirmed) telemetry.addLine("X toggle MEASURE. Left/right mode. Up/down count.");
+        if (!measure) {
+            telemetry.addData("Drive profile", calibration.source);
+            telemetry.addData("mm / ticks / m per tick", "%d / %.2f / %.9f",
+                    calibration.mm, calibration.ticks, calibration.scale);
+            if (calibration.pendingImport) telemetry.addLine("RT+Y confirms this trial measured 265 mm");
+            if (calibration.awaitingDistance)
+                telemetry.addData("Up/down mm (LB 100 RB 10), RT+Y save", distanceMm);
+        }
         telemetry.addData("Gate", !veto().isEmpty() ? veto() : !confirmed
-                ? "RT+Y confirm placement, FL/RL, clear pivots, preload"
+                ? measure ? "RT+Y confirm clear measurement lane" : "RT+Y confirm placement, FL/RL, clear pivots, preload"
                 : live ? "READY" : stream.done() ? stream.reason : "Wait for camera");
         telemetry.addLine(mode == AUTO ? "Release controls. START runs AUTO."
                 : "After START release, then hold LB+RB+A. B abort.");
     }
 
     private String veto() {
-        if (!Double.isFinite(CompetitionPathDryRun.measuredScale())) return "MEASURE first";
+        if (session.failure != null) return session.failure;
+        if ("opening".equals(session.status)) return "Opening session log";
+        if (measure) return "";
+        if (!calibration.reason.isEmpty()) return calibration.reason;
+        if (!Double.isFinite(calibration.scale) || calibration.scale <= 0) return "Invalid m/tick";
+        if (SafeMission.POINTS[3].distanceFrom(SafeMission.POINTS[2]) * Route.IN / calibration.scale > 5000)
+            return "PARK exceeds 5000 tick travel limit";
         return approval.veto(mode, inventory, ShooterSubsystem.approved());
     }
 
     @Override public void start() {
         start = System.nanoTime();
-        mission = new SafeMission(mode, approval, inventory, ShooterSubsystem.approved(),
-                CompetitionPathDryRun.measuredScale(), start);
-        session.offer("mode=" + mode + " scale=" + mission.route.scale + " inventory=" + inventory
-                + " parkMs=" + approval.c.parkMs + " confirmed=" + confirmed);
-        if (!confirmed || !live || mission.done() || gamepad1.b
+        session.offer("mode=" + (measure ? "MEASURE" : mode.name()) + " scale=" + calibration.scale
+                + " inventory=" + inventory + " parkMs=" + approval.c.parkMs + " confirmed=" + confirmed);
+        String gate = veto();
+        if (!gate.isEmpty() || !confirmed || !live || gamepad1.b
                 || mode == AUTO && (gamepad1.left_bumper || gamepad1.right_bumper || gamepad1.a
                 || gamepad1.y || gamepad1.right_trigger > .1)) {
-            finish(mission.done() ? mission.reason : "Unconfirmed or controls held");
+            finish(!gate.isEmpty() ? gate : !confirmed ? "RT+Y confirmation missing"
+                    : !live ? "Camera not ready " + stream.reason : "Controls held");
             return;
+        }
+        if (!measure) {
+            mission = new SafeMission(mode, approval, inventory, ShooterSubsystem.approved(),
+                    calibration.scale, start);
+            if (mission.done()) { finish(mission.reason); return; }
         }
         snapshot = new DriveSnapshot(hardwareMap, 3);
         armed = mode == AUTO;
     }
 
     @Override public void loop() {
-        if (mission == null || mission.done()) return;
+        if (terminal) {
+            showResult();
+            return;
+        }
         try {
             cycle();
         } catch (RuntimeException e) {
@@ -116,7 +157,7 @@ public final class SafeAuto extends OpMode {
 
     private void cycle() {
         long cycle = System.nanoTime();
-        if (cancelled() || session.failure != null || mission.elapsed(cycle) >= SafeMission.BUDGET
+        if (cancelled() || session.failure != null || cycle - start >= SafeMission.BUDGET * 1_000_000L
                 || armed && previousCycle != 0 && cycle - previousCycle >= 100_000_000L) {
             finish(cancelled() ? "Operator abort" : session.failure != null ? session.failure : "Deadline/loop gap");
             return;
@@ -126,12 +167,20 @@ public final class SafeAuto extends OpMode {
             if (!gamepad1.left_bumper && !gamepad1.right_bumper && !gamepad1.a) released = true;
             telemetry.addLine("Release, then hold LB+RB+A. B abort.");
             if (!released || !held()) return;
+            if (measure && !calibration.begin(session.status)) {
+                finish(calibration.reason);
+                return;
+            }
             armed = true;
         }
         int[] ticks = snapshot.read(drive);
         double yaw = imu.checkedHeadingRadians(System.nanoTime());
         if (!drive.autonomousChannelsReady() || !Double.isFinite(yaw)) {
             finish("Drive channel or IMU");
+            return;
+        }
+        if (measure) {
+            measureStep(cycle, ticks, yaw);
             return;
         }
         if (!stationary) {
@@ -216,28 +265,66 @@ public final class SafeAuto extends OpMode {
         }
     }
 
+    private void measureStep(long cycle, int[] ticks, double yaw) {
+        long now = System.nanoTime();
+        WheelSpeeds command = rest.step(now, ticks, yaw, rest.ready ? 1 : 0);
+        if (cancelled() || session.failure != null || System.nanoTime() - cycle >= 100_000_000L
+                || System.nanoTime() - start >= SafeMission.BUDGET * 1_000_000L) {
+            finish("Operator abort, logging failure or stale measurement");
+            return;
+        }
+        drive.setAutonomousWheelSpeeds(command);
+        if (drive.forwardLimited() || drive.forwardUnobserved()) {
+            finish("Front obstacle or sensor unavailable");
+            return;
+        }
+        session.sample("MEASURE", now, ticks, yaw, imu.yawRateRadiansPerSecond(), command, command,
+                "phase=" + rest.state + " forwardTicks=" + rest.position);
+        telemetry.addData("MEASURE / ticks", "%s %.2f", rest.state, rest.position);
+        if (rest.done) {
+            drive.stop();
+            finish(calibration.settled(rest) ? null : calibration.reason);
+        }
+    }
+
     private void halt() {
         try { if (drive != null) drive.stop(); }
         finally { if (shooter != null) shooter.stop(); }
     }
 
     private void finish(String fault) {
-        if (fault != null) mission.abort(fault);
         halt();
-        DryRoute r = mission.route;
-        result = mode + " " + mission.stage + " scoring=" + mission.scoring
-                + " attempts=" + mission.attempts + " pulses=" + mission.pulses
-                + " elapsedMs=" + mission.elapsed(System.nanoTime()) + " departureMs=" + mission.departureMs
-                + " poseM=" + r.x + "," + r.y + "," + r.heading + " reason=" + mission.reason;
+        terminal = true;
+        if (measure) {
+            result = "MEASURE " + (fault == null ? "COMPLETE" : "ABORT " + fault)
+                    + " ticks=" + rest.position + " travel=" + java.util.Arrays.toString(rest.travel);
+            if (fault == null) result += " STOP, re-INIT SAFE AUTO to confirm actual mm";
+        } else if (mission == null) {
+            result = mode + " LOCKED " + fault;
+        } else {
+            if (fault != null) mission.abort(fault);
+            DryRoute r = mission.route;
+            result = mode + " " + mission.stage + " scoring=" + mission.scoring
+                    + " attempts=" + mission.attempts + " pulses=" + mission.pulses
+                    + " elapsedMs=" + mission.elapsed(System.nanoTime()) + " departureMs=" + mission.departureMs
+                    + " poseM=" + r.x + "," + r.y + "," + r.heading + " reason=" + mission.reason;
+        }
+        session.finish("END " + result);
+        showResult();
+    }
+
+    private void showResult() {
+        telemetry.clearAll();
         telemetry.addLine(result);
+        telemetry.addData("Session", session.status);
+        telemetry.addLine("Motors stopped. Press FTC STOP.");
         telemetry.update();
-        requestOpModeStop();
     }
 
     @Override public void stop() {
         try { halt(); }
         finally {
-            if (session != null) session.finish("END " + (mission != null && !mission.done()
+            if (session != null) session.finish("END " + (measure && !terminal ? "MEASURE ABORT STOP" : mission != null && !mission.done()
                     ? mode + " ABORT STOP attempts=" + mission.attempts : result));
             try { if (snapshot != null) snapshot.close(); }
             finally { if (camera != null) camera.close(); }

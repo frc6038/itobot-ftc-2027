@@ -10,10 +10,6 @@ public final class CompetitionPathDryRun extends VisionCrossTest {
     // Only a successful, stationary measurement supplies ticks. Never persist approval.
     private static double measuredTicks;
     private static int mm, fullIndex;
-    static double measuredScale() {
-        return DryRoute.measuredScale(mm, measuredTicks);
-    }
-
     private static final DryRoute.Segment[] FULL = {DryRoute.Segment.P1, DryRoute.Segment.P4,
             DryRoute.Segment.P5, DryRoute.Segment.P6, DryRoute.Segment.PARK};
     private static final DryRoute.Segment[] SEGMENTS = DryRoute.Segment.values();
