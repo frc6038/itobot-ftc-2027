@@ -55,7 +55,6 @@ public final class RobotConfig {
         public static final double TOLERANCE = .03, RECOVERY = .05;
         public static final long SETTLE_MS = 200, RESPONSE_MS = 500, TRACKING_MS = 4000;
         public static final long MAX_SAMPLE_GAP_MS = 150;
-        public static final double STARTUP_MAX_POWER = .65; // Coupled motors before confirmed motion.
         // Only the unloaded diagnostic may issue these open-loop commands.
         public static final double BASELINE_POWER = .95, PULSE_POWER = .40;
         public static final DcMotor.Direction LEFT_DIRECTION = DcMotor.Direction.FORWARD;

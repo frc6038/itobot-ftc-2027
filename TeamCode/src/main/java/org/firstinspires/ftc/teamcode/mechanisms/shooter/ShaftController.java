@@ -41,11 +41,14 @@ final class ShaftController {
         ramp = integralVolts = feedforward = correction = power = 0;
     }
 
-    double step(long elapsedMs, double tps, double volts, boolean responsive) {
-        return step(elapsedMs, tps, volts, responsive, false);
+    // Seed the PI output ceiling from the actual breakaway command.
+    double breakaway(double duty) {
+        power = Math.min(limit, duty);
+        ramp = power / limit;
+        return power;
     }
 
-    double step(long elapsedMs, double tps, double volts, boolean responsive, boolean competition) {
+    double step(long elapsedMs, double tps, double volts, boolean responsive) {
         if (!valid(false)
                 || !validVoltage(volts)
                 || !Double.isFinite(tps)
@@ -56,9 +59,8 @@ final class ShaftController {
 
         long dtMs = Math.min(50, elapsedMs);
         ramp = Math.min(1, ramp + (double) dtMs / RESPONSE_MS);
-        // Keep the same voltage ramp through breakaway. Diagnostic runs
-        // retain their single-motor cap. Neither path can jump to full duty.
-        if (!responsive) ramp = Math.min(ramp, (competition ? STARTUP_MAX_POWER : PULSE_POWER) / limit);
+        // Unconfirmed motion here belongs only to unloaded tuning runs.
+        if (!responsive) ramp = Math.min(ramp, PULSE_POWER / limit);
         double ceiling = limit * ramp * volts;
         double error = target - tps;
         double base = kF * target + kP * error;

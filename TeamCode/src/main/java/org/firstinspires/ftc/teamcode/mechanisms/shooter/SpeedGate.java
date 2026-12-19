@@ -11,7 +11,8 @@ public final class SpeedGate {
     long readyMs, recoveryMs;
     private long started, stable, off, last;
     private int position, origin;
-    private boolean competition, negativeSample;
+    private boolean competition, missingCount;
+    private long lastMotion;
     private boolean active, regulated, reached;
 
     SpeedGate(double target) {
@@ -29,13 +30,13 @@ public final class SpeedGate {
     }
 
     void start(long ms, int ticks, boolean regulated) {
-        start(ms, ticks, regulated, false, 0);
+        start(ms, ticks, regulated, false);
     }
 
-    void start(long ms, int ticks, boolean regulated, boolean competition, double initialSpeed) {
+    void start(long ms, int ticks, boolean regulated, boolean competition) {
         stop();
         this.competition = competition;
-        negativeSample = initialSpeed < 0;
+        missingCount = false;
         origin = ticks;
         if (!fault.isEmpty()) return;
         if (regulated && !validTarget(target)) {
@@ -62,18 +63,17 @@ public final class SpeedGate {
         speed = tps;
         int delta = ticks - position; // Signed counter rollover.
         position = ticks;
-        // 405ad36 reported 0 -> 1 -> 0 counts before breakaway. A single
-        // positive count must not arm the running-shaft stall interlock.
+        // Main 23:43:56 repeated -20 ticks/s at the same count. Bound
+        // noise by signed travel from START, independent of polling rate.
         boolean starting = competition && !responsive;
         int travel = ticks - origin;
         boolean reverse = tps < 0 || delta < 0;
-        boolean jitter = starting && !negativeSample && travel >= -1 && travel <= 1
+        boolean jitter = starting && travel >= -1 && travel <= 1
                 && delta >= -1 && tps >= -20 && tps <= 20;
         if (!Double.isFinite(tps) || (reverse && !jitter)) {
             fail("Invalid/reversed right encoder");
             return;
         }
-        negativeSample = reverse;
         peak = Math.max(peak, tps);
         if (regulated && tps > 1.15 * target) {
             fail("Shaft overspeed");
@@ -85,10 +85,22 @@ public final class SpeedGate {
             return;
         }
         if (starting && (travel < 3 || tps < 100 || delta <= 0)) return;
+        if (competition && responsive && delta == 0 && !missingCount
+                && ms - lastMotion < MAX_SAMPLE_GAP_MS) {
+            // Inhibit both feed outputs until a fresh stable window is observed.
+            missingCount = true;
+            if (ready) off = ms;
+            ready = false;
+            recovering = reached;
+            stable = -1;
+            return;
+        }
         if (delta == 0 || tps == 0) {
             if (responsive) fail("Right encoder lost/stalled");
             return;
         }
+        missingCount = false;
+        lastMotion = ms;
         responsive = true;
         if (!regulated) return;
         double error = Math.abs(tps - target);
@@ -110,7 +122,8 @@ public final class SpeedGate {
     }
 
     boolean fresh(long ms) {
-        return active && ms >= last && ms - last < MAX_SAMPLE_GAP_MS;
+        return active && ms >= last && ms - last < MAX_SAMPLE_GAP_MS
+                && (!missingCount || ms - lastMotion < MAX_SAMPLE_GAP_MS);
     }
 
     boolean permit(boolean request, long ms) {

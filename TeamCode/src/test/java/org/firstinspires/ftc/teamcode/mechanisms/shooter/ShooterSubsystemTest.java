@@ -132,9 +132,9 @@ public class ShooterSubsystemTest {
     @Test
     public void singleEncoderRegulatesBothMotorsAndRecoversUnderLoad() {
         Rig rig = new Rig();
-        assertEquals(0, rig.l.power, 0);
+        assertEquals(.8, rig.l.power, 0);
         rig.sample(20, 1000);
-        assertTrue(rig.l.power > 0 && rig.l.power < .1);
+        assertEquals(.5, rig.l.power, 1e-9);
         assertFalse(rig.shooter.feed(true));
         for (int t = 40; t <= 600; t += 20) rig.sample(t, 1000);
         assertTrue(rig.shooter.feed(true));
@@ -164,7 +164,7 @@ public class ShooterSubsystemTest {
         for (int ms = 20; ms <= 500; ms += 20) {
             rig.ms = ms;
             rig.shooter.update();
-            assertTrue(rig.r.power <= org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.STARTUP_MAX_POWER + 1e-9);
+            assertTrue(rig.r.power <= .8);
             assertEquals(rig.r.power, rig.l.power, 0);
             assertEquals(0, rig.controller.integralVolts, 0);
             assertFalse(rig.shooter.feed(true));
@@ -229,6 +229,12 @@ public class ShooterSubsystemTest {
                 rig.ms = 620;
                 rig.r.position = 600 - kind;
                 rig.shooter.update();
+                if (kind == 0) {
+                    rig.assertFeed(false);
+                    assertTrue(rig.shooter.gate.fault.isEmpty());
+                    rig.ms = 640;
+                    rig.shooter.update();
+                }
             }
             rig.assertStopped();
             assertFalse(rig.shooter.gate.fault.isEmpty());
@@ -392,14 +398,14 @@ public class ShooterSubsystemTest {
                 rig.assertSpinning();
                 assertFalse(rig.shooter.gate.responsive);
                 assertFalse(rig.shooter.feed(true));
-                assertEquals(Math.min(.65, ms / 500.0), rig.r.power, 1e-9);
+                assertEquals(.95, rig.r.power, 1e-9);
             }
             rig.ms = 400;
             rig.r.position = 5;
             rig.r.speed = 160;
             rig.shooter.update();
             assertTrue(rig.shooter.gate.responsive);
-            assertEquals(.75, rig.l.power, 1e-9);
+            assertEquals(1, rig.l.power, 1e-9);
             for (int ms = 450; ms <= 800; ms += 50) rig.sample(ms, 3400);
             assertTrue(rig.shooter.feed(true));
             rig.assertSpinning();
@@ -423,8 +429,73 @@ public class ShooterSubsystemTest {
                 rig.shooter.update();
                 assertFalse(rig.shooter.feed(true));
             }
-            assertTrue(rig.shooter.gate.fault.contains(kind < 2 ? "reversed" : "timeout"));
+            assertTrue(rig.shooter.gate.fault.contains(kind == 1 ? "reversed" : "timeout"));
             rig.assertStopped();
+        }
+    }
+
+    @Test public void main234356RepeatedNegativeVelocityAtRestThenSimulatedBreakaway() {
+        for (boolean auto : new boolean[]{false, true}) {
+            Rig rig = Rig.configured();
+            if (auto) rig.shooter.startSafeAuto();
+            else rig.shooter.start();
+            // Hub ms 9567175 onward. The terminal row reused the previous
+            // timestamp, so feed its raw values on the next 20 ms update.
+            int[][] samples = {{62,0,0}, {133,0,20}, {199,0,20}, {269,0,20},
+                    {330,1,0}, {387,0,0}, {447,0,-20}, {467,0,-20}};
+            for (int[] sample : samples) {
+                rig.ms = sample[0];
+                rig.r.position = sample[1];
+                rig.r.speed = sample[2];
+                rig.shooter.update();
+                assertEquals(.95, rig.r.power, 0);
+                rig.assertSpinning();
+                assertFalse(rig.shooter.feed(true));
+                assertFalse(rig.shooter.gate.responsive);
+            }
+            // The physical log ends in a fault. Model forward motion only here.
+            rig.ms = 487;
+            rig.r.speed = 200;
+            rig.r.position = 4;
+            rig.shooter.update();
+            assertTrue(rig.shooter.gate.responsive);
+            for (int ms = 507; ms <= 807; ms += 20) rig.sample(ms, 3400);
+            assertTrue(rig.shooter.feed(true));
+            assertFalse(rig.shooter.feed(false));
+            rig.sample(827, 3400);
+            rig.assertSpinning();
+            rig.assertFeed(false);
+            assertTrue(rig.shooter.gate.ready);
+            rig.shooter.stop();
+            rig.assertStopped();
+        }
+    }
+
+    @Test public void missingCountDoesNotExtendFeedbackDeadline() {
+        Rig rig = new Rig();
+        rig.ready();
+        rig.ms = 700;
+        rig.shooter.update();
+        rig.assertFeed(false);
+        rig.sample(750, 1000);
+        rig.assertStopped();
+        assertTrue(rig.shooter.gate.fault.contains("gap"));
+    }
+
+    @Test public void isolatedMissingCountDropsFeedAndRequiresFreshSpeedWindow() {
+        for (int speed : new int[]{0, 1000}) {
+            Rig rig = new Rig();
+            rig.ready();
+            rig.ms = 620;
+            rig.r.speed = speed;
+            rig.shooter.update();
+            rig.assertFeed(false);
+            assertFalse(rig.shooter.feed(true));
+            assertTrue(rig.shooter.gate.fault.isEmpty());
+            for (int ms = 640; ms <= 840; ms += 20) {
+                rig.sample(ms, 1000);
+                assertEquals(ms == 840, rig.shooter.feed(true));
+            }
         }
     }
 
@@ -438,7 +509,7 @@ public class ShooterSubsystemTest {
         assertTrue(rig.shooter.gate.fault.isEmpty());
         assertFalse(rig.shooter.gate.responsive);
         assertFalse(rig.shooter.feed(true));
-        assertEquals(0, rig.l.power, 0);
+        assertEquals(.95, rig.l.power, 0);
         rig.sample(100, 200);
         assertTrue(rig.shooter.gate.responsive);
         rig.assertSpinning();
@@ -462,8 +533,8 @@ public class ShooterSubsystemTest {
         rig.shooter.update();
         rig.ms = 232;
         rig.shooter.update();
-        assertEquals(0, rig.l.power, 0);
-        assertEquals(0, rig.r.power, 0);
+        assertEquals(.95, rig.l.power, 0);
+        assertEquals(.95, rig.r.power, 0);
         assertFalse(rig.shooter.feed(true));
         assertTrue(rig.shooter.autoStatus().contains("shaftTps=-20.0 shaftTicks=-1 shaftDelta=-1"));
         rig.ms = 275;

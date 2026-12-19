@@ -176,7 +176,7 @@ public final class ShooterSubsystem {
                 }
             }
             lastSample = clock.getAsLong();
-            gate.start(lastSample, ticks, run.controlled(), run == Run.COMPETITION, speed);
+            gate.start(lastSample, ticks, run.controlled(), run == Run.COMPETITION);
             if (!gate.fault.isEmpty()) {
                 stop();
                 return;
@@ -184,7 +184,10 @@ public final class ShooterSubsystem {
             if (run == Run.LEFT_PULSE) left.setPower(PULSE_POWER);
             if (run == Run.RIGHT_PULSE) right.setPower(PULSE_POWER);
             if (run == Run.BASELINE) setSharedPower(BASELINE_POWER);
-            // Regulated runs start at zero and ramp on the first fresh update.
+            // Same initial torque as Legacy, only from rest. SpeedGate bounds
+            // this phase by RESPONSE_MS and monitors signed feedback from START.
+            if (run == Run.COMPETITION && speed <= 20)
+                setSharedPower(controller.breakaway(LEGACY_POWER));
         } catch (RuntimeException e) {
             trip("Shooter startup I/O: " + e);
             throw e;
@@ -264,6 +267,8 @@ public final class ShooterSubsystem {
             ticks = right.getCurrentPosition();
             rightDelta = ticks - acceptedTicks;
             now = clock.getAsLong();
+            long interval = now - lastSample;
+            lastSample = now; // Include the actual fault sample time in Main logs.
             gate.sample(now, speed, ticks);
             acceptedTicks = ticks;
             if (!gate.fault.isEmpty()) {
@@ -271,14 +276,15 @@ public final class ShooterSubsystem {
                 return;
             }
             if (!gate.ready && feeding) feed(false);
-            if (run.controlled()) {
-                // Keep the signed sample. An isolated negative at rest suspends
-                // torque until the next sample without resetting either deadline.
-                if (speed < 0) setSharedPower(0);
-                else setSharedPower(controller.step(now - lastSample, speed, battery,
-                        gate.responsive, run == Run.COMPETITION));
+            if (run == Run.COMPETITION && !gate.responsive) {
+                // Never drive through a moving shaft with contradictory counts.
+                if (speed >= 100 && rightDelta <= 0) setSharedPower(0);
+            } else if (run == Run.COMPETITION && rightDelta == 0) {
+                // Skip the PI update on an isolated missing count.
+                if (speed == 0) setSharedPower(0);
+            } else if (run.controlled()) {
+                setSharedPower(controller.step(interval, speed, battery, gate.responsive));
             }
-            lastSample = now;
         } catch (RuntimeException e) {
             trip("Shooter update: " + e);
             throw e;
@@ -344,7 +350,7 @@ public final class ShooterSubsystem {
                 lastSample, run, gate.target, gate.speed,
                 gate.target - gate.speed,
                 run == Run.BASELINE ? BASELINE_POWER :
-                    run.pulse() ? PULSE_POWER : controller.power,
+                    run.pulse() ? PULSE_POWER : rightCommand,
                 controller.feedforward, controller.correction,
                 battery, leftAmps, rightAmps,
                 gate.ready, gate.recovering,
