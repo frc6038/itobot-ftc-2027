@@ -7,6 +7,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.vision.VisionPortal;
+import org.firstinspires.ftc.vision.VisionProcessor;
 import org.firstinspires.ftc.vision.apriltag.AprilTagClusterDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
@@ -20,6 +21,11 @@ public final class VisionPortalVisionIO implements VisionSystem {
     private static final double INCHES_TO_METERS = 0.0254;
     private final AprilTagProcessor aprilTagProcessor;
     private final VisionPortal visionPortal;
+    private final WebcamName webcam;
+
+    public VisionPortal.CameraState cameraState() { return visionPortal.getCameraState(); }
+    public float fps() { return visionPortal.getFps(); }
+    public boolean attached() { return webcam.isAttached(); }
 
     public boolean streaming() {
         return visionPortal.getCameraState() == VisionPortal.CameraState.STREAMING;
@@ -30,12 +36,18 @@ public final class VisionPortalVisionIO implements VisionSystem {
     }
 
     public VisionPortalVisionIO(HardwareMap hardwareMap, String cameraName) {
+        this(hardwareMap, cameraName, null);
+    }
+
+    /** Cross can monitor every processed frame independently of tag visibility. */
+    public VisionPortalVisionIO(HardwareMap hardwareMap, String cameraName, VisionProcessor monitor) {
         aprilTagProcessor = new AprilTagProcessor.Builder()
                 .setOutputUnits(DistanceUnit.INCH, AngleUnit.DEGREES).build();
-        visionPortal = new VisionPortal.Builder()
-                .setCamera(hardwareMap.get(WebcamName.class, cameraName))
-                .addProcessor(aprilTagProcessor)
-                .build();
+        webcam = hardwareMap.get(WebcamName.class, cameraName);
+        VisionPortal.Builder builder = new VisionPortal.Builder()
+                .setCamera(webcam).addProcessor(aprilTagProcessor);
+        if (monitor != null) builder.enableLiveView(false).addProcessor(monitor);
+        visionPortal = builder.build();
     }
 
     @Override

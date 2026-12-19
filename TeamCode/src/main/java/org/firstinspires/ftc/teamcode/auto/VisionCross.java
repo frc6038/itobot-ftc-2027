@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.auto;
 
 import org.firstinspires.ftc.teamcode.config.RobotConfig.Vision;
+import org.firstinspires.ftc.vision.VisionPortal.CameraState;
 import org.firstinspires.ftc.teamcode.drive.AutoDrive;
 import org.firstinspires.ftc.teamcode.drive.WheelSpeeds;
 import org.firstinspires.ftc.teamcode.math.AngleMath;
@@ -9,7 +10,7 @@ import org.firstinspires.ftc.teamcode.vision.VisionMount;
 
 /** Drive-only diagnostic. The corner is a bounded surrogate for the uncalibrated P4/P5 route. */
 final class VisionCross {
-    enum State { READY, NAVIGATE, APPROACH_TARGET_ZONE, ACQUIRE_APRILTAG, ALIGN_HEADING,
+    enum State { CAMERA_WAIT, READY, NAVIGATE, APPROACH_TARGET_ZONE, ACQUIRE_APRILTAG, ALIGN_HEADING,
         VERIFY_ALIGNMENT, COMPLETE, ABORT }
     enum Frame { CAMERA, ROBOT, SHOOTER }
 
@@ -19,7 +20,12 @@ final class VisionCross {
     final VisionMount camera, shooter;
     final Frame frame;
     final double desiredRange;
-    State state = State.READY;
+    State state = State.CAMERA_WAIT;
+    private static final long FRAME_TIMEOUT = 250_000_000L;
+    private long cameraStart, stableSince, firstCapture, lastCapture;
+    private int captures;
+    long readyAt;
+    boolean cameraFailed;
     String reason = "";
     TargetObservation previousCamera = TargetObservation.NONE;
     TargetObservation corrected = TargetObservation.NONE;
@@ -44,6 +50,49 @@ final class VisionCross {
             abort("Invalid mount or range");
     }
 
+    void startCameraWait(long now) {
+        cameraStart = now;
+    }
+
+    /** Called before any motion processing. A lost stream never auto-rearms. */
+    boolean cameraReady(long now, CameraState sdk, double fps, long capture) {
+        if (done()) return false;
+        boolean streaming = sdk == CameraState.STREAMING;
+        boolean live = streaming && Double.isFinite(fps) && fps > 0
+                && capture > cameraStart && capture <= now && now - capture <= FRAME_TIMEOUT;
+        if (state != State.CAMERA_WAIT) {
+            if (live && capture >= lastCapture) {
+                lastCapture = capture;
+                return true;
+            }
+            return cameraFailure(streaming ? "Camera frames stopped" : "Camera stream lost: " + sdk);
+        }
+        if (sdk == CameraState.ERROR || sdk == CameraState.CAMERA_DEVICE_CLOSED
+                || sdk == CameraState.CLOSING_CAMERA_DEVICE)
+            return cameraFailure("Camera initialization failed: " + sdk);
+        if (now - cameraStart >= 6_000_000_000L)
+            return cameraFailure("Camera startup timeout: " + sdk);
+        if (!live || capture < lastCapture || capture - lastCapture > FRAME_TIMEOUT) captures = 0;
+        if (!live) return false;
+        if (captures == 0) {
+            stableSince = now;
+            firstCapture = capture;
+        }
+        if (capture != lastCapture || captures == 0) captures++;
+        lastCapture = capture;
+        if (captures < 3 || now - stableSince < 300_000_000L
+                || capture - firstCapture < 300_000_000L) return false;
+        readyAt = now;
+        state = State.READY;
+        return true;
+    }
+
+    private boolean cameraFailure(String message) {
+        cameraFailed = true;
+        abort(message);
+        return false;
+    }
+
     TargetObservation project(TargetObservation raw) {
         previousCamera = VisionMount.previousCamera(raw);
         if (frame == Frame.CAMERA) return previousCamera;
@@ -62,6 +111,7 @@ final class VisionCross {
                      boolean clear, boolean held, boolean cancel) {
         if (done()) return WheelSpeeds.STOP;
         if (cancel || route.active && !held) return abort("Operator abort");
+        if (state == State.CAMERA_WAIT) return output = WheelSpeeds.STOP;
         if (route.active && now - start >= 29_000_000_000L) return abort("Cross timeout");
         if (ticks == null || ticks.length != 3 || !Double.isFinite(heading))
             return abort("Invalid drive sensors");

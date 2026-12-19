@@ -49,6 +49,12 @@ public class VisionCrossLifecycleTest {
         Fixture(double range, double mountYaw) {
             cross = new VisionCross(0, VisionCross.Frame.ROBOT,
                     new VisionMount(0, 0, mountYaw), VisionMount.UNKNOWN, range);
+            cross.startCameraWait(now);
+            for (int i = 0; i < 16; i++) {
+                now += DT;
+                cross.cameraReady(now, org.firstinspires.ftc.vision.VisionPortal.CameraState.STREAMING,
+                        30, now);
+            }
             boolean approach = false;
             double dl = 0, dr = 0;
             for (int i = 0; i < 800; i++) {
