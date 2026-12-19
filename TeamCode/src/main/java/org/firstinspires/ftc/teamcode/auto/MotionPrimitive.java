@@ -125,6 +125,13 @@ abstract class MotionPrimitive {
         double demand;
         private double checkpointYaw, power;
         private boolean moving, watching;
+        private static final double TOLERANCE = Math.toRadians(3);
+        private static final long RECOVERY_NS = 320_000_000L;
+        private long slowSince = -1, recoveryStart;
+        private double recoveryYaw;
+        private final int[] recoveryTicks = new int[3];
+        enum Recovery { AVAILABLE, BOOST, USED }
+        Recovery recovery = Recovery.AVAILABLE;
 
         String watchdog() {
             if (moving) return "RUNNING";
@@ -170,11 +177,13 @@ abstract class MotionPrimitive {
                 checkpoint(now);
             }
 
-            // Provisional rad/s profile. Slow down at 1.5 rad/s² and allow for brake lag.
+            // Predict coast from measured rate. Never latch zero outside the settling band.
             double rate = sign * angularRate;
-            double lead = Math.min(Math.toRadians(2.5), .015 + .06 * Math.max(0, rate));
-            if (!braking && remaining <= lead) {
+            double forwardRate = Math.max(0, rate);
+            double coast = .012 + .04 * forwardRate + forwardRate * forwardRate / 10;
+            if (!braking && remaining <= TOLERANCE && (remaining <= coast || rate < .10)) {
                 braking = true;
+                if (recovery == Recovery.BOOST) recovery = Recovery.USED;
                 stillSince = now;
                 state = "Settling";
             }
@@ -182,18 +191,57 @@ abstract class MotionPrimitive {
                 demand = power = 0;
                 if (!moving) return end("Unverified turn response");
                 if (now - stillSince >= 250_000_000L && Math.abs(rate) < .05)
-                    return settle(Math.abs(remaining) <= Math.toRadians(3));
+                    return settle(Math.abs(remaining) <= TOLERANCE);
                 return WheelSpeeds.STOP;
+            }
+            if (moving && recovery == Recovery.AVAILABLE) {
+                if (remaining <= TOLERANCE || sign * turn < .07 || Math.abs(rate) >= .08) {
+                    slowSince = -1;
+                } else if (slowSince < 0) {
+                    slowSince = now;
+                } else if (now - slowSince >= 80_000_000L) {
+                    recovery = Recovery.BOOST;
+                    recoveryStart = now;
+                    recoveryYaw = turn;
+                    System.arraycopy(travel, 0, recoveryTicks, 0, travel.length);
+                    state = "Friction recovery";
+                }
+            }
+            // Do not reset the 400 ms IMU and individual encoder watchdogs for a retry.
+            if (recovery == Recovery.BOOST) {
+                boolean resumed = Math.abs(rate) >= .10 || Math.abs(turn - recoveryYaw) >= .006;
+                for (int i = 0; i < travel.length; i++) {
+                    int delta = (i == 1 ? sign : -sign) * (travel[i] - recoveryTicks[i]);
+                    if (delta < -5) return end("Reversed encoder " + i);
+                    if (delta >= 5) resumed = true;
+                }
+                if (resumed || remaining <= TOLERANCE) {
+                    recovery = Recovery.USED;
+                    state = "Drive";
+                } else if (now - recoveryStart >= RECOVERY_NS) {
+                    return end("Friction recovery stalled");
+                }
             }
             double desired = Math.min(1.05, Math.sqrt(2 * 1.5 * remaining));
             demand += Math.max(-1.5 * dt, Math.min(1.8 * dt, desired - demand));
             // Provisional friction compensation. Discard the startup boost on breakaway.
             boolean breakaway = !moving && !wheelResponse && !yawResponse;
             double boost = !breakaway ? 0 : Math.min(.40, .45 * (now - start) * 1e-9);
-            double effort = .20 + boost + .16 * demand + .22 * (demand - rate);
-            double cap = Math.min(TURN_MAX_POWER, .22 + .75 * remaining);
-            cap = Math.min(cap, Math.max(0, TURN_MAX_POWER - .40 * Math.max(0, rate)));
-            if (!breakaway) cap = Math.min(cap, .55);
+            // Limit speed by stopping distance, but retain running torque at low speed.
+            double effort = moving ? .27 + .12 * demand + .20 * (demand - rate)
+                    : .20 + boost + .16 * demand + .22 * (demand - rate);
+            double cap = breakaway ? TURN_MAX_POWER : .55;
+            if (breakaway && angle < .3) cap = .48;
+            if (remaining < .12) cap = .48;
+            if (recovery == Recovery.BOOST) {
+                cap = remaining < .12 ? .55 : .68;
+                effort += .8 * (now - recoveryStart) * 1e-9;
+            }
+            // Immediately shed excess torque on motion, including a return from recovery.
+            double overspeed = Math.max(0, forwardRate - desired);
+            cap = Math.max(0, cap - .60 * overspeed);
+            if (recovery == Recovery.USED) cap = Math.min(cap, Math.max(0, effort));
+            if (remaining <= coast) cap = 0;
             power += Math.max(-1.8 * dt, Math.min(dt, effort - power));
             power = Math.max(0, Math.min(cap, Math.min(power, (now - start) * 1e-9)));
             return AutoDrive.mix(0, -sign * power);

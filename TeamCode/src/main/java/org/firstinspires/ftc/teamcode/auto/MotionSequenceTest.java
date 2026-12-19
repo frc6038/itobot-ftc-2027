@@ -99,9 +99,14 @@ public final class MotionSequenceTest extends OpMode {
         if (m instanceof MotionPrimitive.Turn) {
             MotionPrimitive.Turn turn = (MotionPrimitive.Turn) m;
             msg += String.format(Locale.US,
-                    " demandRadS=%.4f remainingRad=%.5f power=%.4f startup=%s",
+                    " demandRadS=%.4f remainingRad=%.5f power=%.4f startup=%s recovery=%s"
+                            + " flMinusRl=%d sinceCheck=%d,%d,%d",
                     leg.sign * turn.demand, turn.angle - leg.sign * turn.turn,
-                    Math.abs(output.frontLeft), turn.watchdog());
+                    Math.abs(output.frontLeft), turn.watchdog(), turn.recovery,
+                    m.travel[0] - m.travel[2], m.travel[0] - m.checkpoint[0],
+                    m.travel[1] - m.checkpoint[1], m.travel[2] - m.checkpoint[2]);
+            telemetry.addData("FL - RL ticks / recovery", "%d %s",
+                    m.travel[0] - m.travel[2], turn.recovery);
             telemetry.addData("Turn watchdog", turn.watchdog());
         }
         RobotLog.ii("ITOBOT_ODOMETRY", "MotionSequence " + msg);

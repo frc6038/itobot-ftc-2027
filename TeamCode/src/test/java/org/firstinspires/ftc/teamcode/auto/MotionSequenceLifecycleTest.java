@@ -166,7 +166,8 @@ public class MotionSequenceLifecycleTest {
             WheelSpeeds w = s.step((56+i)*DT, ticks, yaw, false, true, false);
             assertEquals("RUNNING", ((MotionPrimitive.Turn) s.motion).watchdog());
             assertTrue(w.frontRight <= .55);
-            if (i == 75) assertTrue(w.frontRight > 0 && w.frontRight < .30);
+            // At 1 rad/s the predicted coast already exceeds the remaining 0.071 rad.
+            if (i == 75) assertEquals(0, w.frontRight, 0);
             if (i >= 78) assertSame(WheelSpeeds.STOP, w);
         }
         assertTrue(s.done && s.motion.settled);
@@ -216,5 +217,94 @@ public class MotionSequenceLifecycleTest {
         }
         assertTrue(s.done && !s.motion.settled);
         assertEquals("Stall or reversed encoder 2", s.motion.state);
+    }
+
+    private static final class FrictionTrace {
+        final MotionSequence s = new MotionSequence(MotionSequence.Scenario.LEFT_90);
+        final MotionPrimitive.Turn turn = (MotionPrimitive.Turn) s.motion;
+        long now;
+        WheelSpeeds output;
+
+        FrictionTrace() {
+            for (int i = 0; i < 16; i++) {
+                s.step(now, new int[3], 0, true, false, false);
+                now += DT;
+            }
+            // Approach the recorded SQUARE leg 2 endpoint, preserving the FL/RL discrepancy.
+            for (int i = 0; i <= 140; i++) {
+                double fraction = i / 140.0;
+                sample(1.39553 * fraction, (int) Math.round(931 * fraction),
+                        (int) Math.round(382 * fraction));
+            }
+            for (int i = 0; i < 25 && turn.recovery == MotionPrimitive.Turn.Recovery.AVAILABLE; i++)
+                sample(1.39553, 931, 382);
+            assertEquals(MotionPrimitive.Turn.Recovery.BOOST, turn.recovery);
+            assertFalse(s.done);
+            assertEquals(-549, turn.travel[0] - turn.travel[2]);
+        }
+
+        void sample(double yaw, int front, int rear) {
+            output = s.step(now, new int[]{-front, front, -rear}, yaw, false, true, false);
+            now += DT;
+            AutoDrive.check(output);
+            assertEquals(-output.frontLeft, output.frontRight, 0);
+            assertTrue(Math.abs(output.frontLeft) <= .90);
+        }
+    }
+
+    @Test
+    public void frictionRecoveryDropsBoostOnMovementAndSettles() {
+        FrictionTrace trace = new FrictionTrace();
+        double initial = trace.output.frontRight;
+        assertTrue(initial > .3515);
+        for (int i = 0; i < 6; i++) trace.sample(1.39553, 931, 382);
+        assertTrue(trace.output.frontRight > initial);
+        assertTrue(trace.output.frontRight <= .68);
+        trace.sample(1.40753, 939, 385);
+        assertEquals(MotionPrimitive.Turn.Recovery.USED, trace.turn.recovery);
+        assertTrue(trace.output.frontRight < initial);
+        for (int i = 1; i <= 14; i++) {
+            trace.sample(1.40753 + .011*i, 939 + 7*i, 385 + 3*i);
+            if (i >= 5) assertTrue(trace.output.frontRight <= .48);
+        }
+        for (int i = 0; i < 20; i++) trace.sample(1.56153, 1037, 427);
+        assertSame(WheelSpeeds.STOP, trace.output);
+        assertTrue(trace.turn.state, trace.s.done && trace.turn.settled);
+    }
+
+    @Test
+    public void persistentFrictionStopsAndCannotRearm() {
+        FrictionTrace trace = new FrictionTrace();
+        for (int i = 0; i < 17; i++) trace.sample(1.39553, 931, 382);
+        assertTrue(trace.s.done && !trace.turn.settled);
+        assertSame(WheelSpeeds.STOP, trace.output);
+        trace.sample(1.41, 941, 386);
+        assertSame(WheelSpeeds.STOP, trace.output);
+    }
+
+    @Test
+    public void recoveryStillHonorsRearEncoderAndDeadman() {
+        FrictionTrace trace = new FrictionTrace();
+        trace.sample(1.39553, 931, 375);
+        assertTrue(trace.s.done);
+        assertEquals("Reversed encoder 2", trace.turn.state);
+        assertSame(WheelSpeeds.STOP, trace.output);
+        trace = new FrictionTrace();
+        assertSame(WheelSpeeds.STOP, trace.s.step(trace.now, new int[]{-931, 931, -382},
+                1.39553, false, false, false));
+        assertEquals("Operator abort", trace.turn.state);
+    }
+
+    @Test
+    public void secondStallGetsNoSecondBoost() {
+        FrictionTrace trace = new FrictionTrace();
+        trace.sample(1.41553, 944, 387);
+        for (int i = 0; i < 41; i++) {
+            trace.sample(1.41553, 944, 387);
+            assertEquals(MotionPrimitive.Turn.Recovery.USED, trace.turn.recovery);
+            assertTrue(trace.output.frontRight <= .55);
+        }
+        assertTrue(trace.s.done && !trace.turn.settled);
+        assertEquals("No IMU turn response", trace.turn.state);
     }
 }
