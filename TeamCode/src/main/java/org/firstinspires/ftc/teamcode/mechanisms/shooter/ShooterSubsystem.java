@@ -43,9 +43,25 @@ public final class ShooterSubsystem {
     private DcMotorEx coasting;
     private long lastSample, lastCurrent;
     private long legacyStarted;
-    private boolean safeStartup, startupJitter;
+    private boolean safeStartup;
+    private long retryAt = -1;
     private long startupTime;
     private int startupPosition;
+    private int rightDelta, acceptedTicks;
+    private double leftCommand, rightCommand, feederCommand, sampledSpeed = Double.NaN;
+
+    public boolean reachedSpeed() { return gate.readyMs > 0; }
+
+    public boolean bothCommanded() { return leftCommand > 0 && rightCommand > 0; }
+
+    /** Last successful SDK power writes, not inferred motor torque. */
+    public String autoStatus() {
+        return "shooterLeft=" + leftCommand + " shooterRight=" + rightCommand
+                + " shaftTps=" + sampledSpeed + " shaftTicks=" + ticks
+                + " shaftDelta=" + rightDelta + " feeder=" + feederCommand
+                + " startupResampled=" + (retryAt >= 0);
+    }
+
     private static final double LEGACY_POWER = 0.95;
     private boolean feeding, requested;
     double battery = Double.NaN, leftAmps = Double.NaN, rightAmps = Double.NaN;
@@ -126,7 +142,7 @@ public final class ShooterSubsystem {
     public void startSafeAuto() {
         start();
         safeStartup = run == Run.COMPETITION;
-        startupJitter = false;
+        retryAt = -1;
         startupTime = lastSample;
         startupPosition = ticks;
     }
@@ -153,7 +169,9 @@ public final class ShooterSubsystem {
                 return;
             }
             double speed = right.getVelocity();
-            ticks = right.getCurrentPosition();
+            sampledSpeed = speed;
+            rightDelta = 0;
+            ticks = acceptedTicks = right.getCurrentPosition();
             if (!Double.isFinite(speed)
                     || speed < 0
                     || next.controlled() && speed > 1.15 * controller.target
@@ -235,7 +253,9 @@ public final class ShooterSubsystem {
 
     private void setSharedPower(double power) {
         left.setPower(power);
+        leftCommand = power;
         right.setPower(power);
+        rightCommand = power;
     }
 
     public void update() {
@@ -252,25 +272,29 @@ public final class ShooterSubsystem {
             }
             // At 20 ticks/s a 15 ms sample can contain no whole tick. Use the
             // observed TeleOp sampling interval until forward motion is established.
-            if (now - lastSample < (safeStartup ? 50 : 15) || !readHardware(false)) return;
+            if (now - lastSample < (safeStartup ? 50 : 15)
+                    || (safeStartup && now < retryAt) || !readHardware(false)) return;
             double speed = right.getVelocity();
-            int previous = ticks;
+            sampledSpeed = speed;
             ticks = right.getCurrentPosition();
+            rightDelta = ticks - acceptedTicks;
             now = clock.getAsLong();
-            if (safeStartup && !gate.responsive && !startupJitter && now - startupTime < MAX_SAMPLE_GAP_MS
+            if (safeStartup && !gate.responsive && retryAt < 0 && now - startupTime < RESPONSE_MS
                     && Double.isFinite(speed) && Math.abs(speed) <= 20
                     && Math.abs((long)(ticks - startupPosition)) <= 1
-                    && (speed < 0 || ticks - previous < 0)) {
+                    && (speed < 0 || rightDelta < 0)) {
                 // One near-rest sample may straddle a count boundary. Do not
                 // advance the position reference, startup deadline or power ramp.
-                startupJitter = true;
+                // Wait for a new velocity interval, not just the next OpMode
+                // loop. The original freshness and response clocks keep running.
+                retryAt = now + 50;
                 setSharedPower(0);
                 return;
             }
             gate.sample(now, speed, ticks);
+            acceptedTicks = ticks;
             if (gate.responsive && speed >= 100) safeStartup = false;
             if (!gate.fault.isEmpty()) {
-                if (safeStartup) gate.fail(gate.fault + " tps=" + speed + " delta=" + (ticks - previous));
                 stop();
                 return;
             }
@@ -305,7 +329,10 @@ public final class ShooterSubsystem {
                 return false;
             }
             feeding = run == Run.COMPETITION && gate.permit(request, clock.getAsLong());
-            if (feeder != null) feeder.setPower(feeding ? 1 : 0);
+            if (feeder != null) {
+                feeder.setPower(feeding ? 1 : 0);
+                feederCommand = feeding ? 1 : 0;
+            }
             return feeding;
         } catch (RuntimeException e) {
             trip("Feeder I/O: " + e);
@@ -406,13 +433,13 @@ public final class ShooterSubsystem {
         gate.stop();
         controller.reset();
         try {
-            if (feeder != null) feeder.setPower(0);
+            if (feeder != null) { feeder.setPower(0); feederCommand = 0; }
         } finally {
             try {
-                if (left != null) left.setPower(0);
+                if (left != null) { left.setPower(0); leftCommand = 0; }
             } finally {
                 try {
-                    if (right != null) right.setPower(0);
+                    if (right != null) { right.setPower(0); rightCommand = 0; }
                 } finally {
                     if (coasting != null) {
                         coasting.setZeroPowerBehavior(BRAKE);

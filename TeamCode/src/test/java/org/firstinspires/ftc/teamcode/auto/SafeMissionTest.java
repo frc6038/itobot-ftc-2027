@@ -28,7 +28,8 @@ public class SafeMissionTest {
         assertEquals(159.3805, Math.toDegrees(forward), 1e-6);
         assertTrue(forward < rotation(REAR, true, false));
         assertTrue(forward < rotation(REAR, false, true));
-        assertTrue(forward < rotation(REAR, true, true));
+        assertEquals(107.7679, Math.toDegrees(rotation(REAR, true, true)), .001);
+        assertTrue(forward > rotation(REAR, true, true));
     }
 
     @Test public void invalidMeasurementStillAborts() {
@@ -66,7 +67,7 @@ public class SafeMissionTest {
                 assertEquals(AIM, m.stage);
                 assertSame(WheelSpeeds.STOP, w);
                 assertTrue(ready);
-                assertTrue(started >= 0 && now - started >= SPINUP_MS * 1_000_000L);
+                assertTrue(started >= 0 && now >= started);
                 assertTrue(m.attempts <= 4);
                 assertEquals("RED SCORING", id);
             }
@@ -85,17 +86,21 @@ public class SafeMissionTest {
             until(COMPLETE);
             assertEquals(3, m.route.path);
             assertTrue(m.route.error <= 40 * m.route.scale);
-            assertEquals(111.1808, Math.toDegrees(m.route.heading), 3);
+            double bearing = Math.toDegrees(m.route.heading) + (m.route.direction < 0 ? 180 : 0);
+            assertEquals(111.1808, bearing, 3);
+            assertTrue(Math.hypot(m.route.x - 10.9649 * Route.IN,
+                    m.route.y - 97.3269 * Route.IN) <= 40 * m.route.scale);
             assertFalse(m.feed);
             assertSame(WheelSpeeds.STOP, m.output);
         }
     }
 
-    @Test public void defaultAutoUsesBoundedFeedAndReservesParkTime() {
+    @Test public void defaultAutoUsesBoundedFeedAndShorterReverseRoute() {
         Run run = new Run();
         run.parked();
         assertEquals(PRELOAD, run.m.attempts);
-        assertTrue(run.m.departureMs <= BUDGET - PARK_RESERVE_MS);
+        assertEquals(-1, run.m.route.direction);
+        assertTrue(run.m.elapsed(run.now) < BUDGET);
     }
 
     @Test public void routeSettlesWithHigherWheelSpeedAndBothCoastEstimates() {
@@ -121,11 +126,10 @@ public class SafeMissionTest {
         }
     }
 
-    @Test public void reserveAndInterruptedPulse() {
+    @Test public void unreadyAndInterruptedPulse() {
         Run run = new Run();
         run.until(AIM);
-        run.started = run.now + 10_000_000_000L;
-        run.m.shooterStarted(run.started);
+        run.ready = false;
         run.parked();
         assertEquals(0, run.m.attempts);
         run = new Run();
@@ -171,6 +175,26 @@ public class SafeMissionTest {
             run.parked();
             assertEquals("PARTIAL", run.m.scoring);
         }
+    }
+
+    @Test public void reverseLegStillRejectsWrongWayAndOutOfBoundsCorrections() {
+        Run run = new Run();
+        run.until(P2);
+        while (!run.m.done() && run.m.output.frontLeft == 0) run.step();
+        assertTrue(run.m.output.frontLeft < 0 && run.m.output.frontRight < 0);
+        run.l += 10;
+        run.r += 10;
+        run.step();
+        assertEquals(ABORT, run.m.stage);
+        assertEquals("Reversed encoder", run.m.reason);
+        assertSame(WheelSpeeds.STOP, run.m.output);
+
+        DryRoute route = new DryRoute(.265 / 387.75);
+        route.x = POINTS[1].getX() * Route.IN + .2;
+        route.y = POINTS[1].getY() * Route.IN;
+        route.advance();
+        route.monitorPivot(false);
+        assertEquals("Waypoint correction limit", route.fault);
     }
 
     @Test public void criticalFaultsLatchZero() {
@@ -228,7 +252,8 @@ public class SafeMissionTest {
             Run run = new Run(.265 / 387.75);
             run.fault = "Skip scoring";
             run.until(DEPART);
-            double goal = POINTS[2].getHeading();
+            double goal = Math.atan2(POINTS[2].getY() * Route.IN - run.m.route.y,
+                    POINTS[2].getX() * Route.IN - run.m.route.x) - Math.PI;
             // Simulate a small rebound after both the main turn and the trim.
             boolean moving = false;
             int stops = 0;
@@ -241,11 +266,11 @@ public class SafeMissionTest {
                     run.yaw -= (run.dr - run.dl) / 1020;
                     run.dl = run.dr = 0;
                     run.yaw += org.firstinspires.ftc.teamcode.math.AngleMath.normalizeRadians(
-                            goal + Math.toRadians(residual) - run.m.route.heading);
+                            goal - Math.toRadians(residual) - run.m.route.heading);
                 }
             }
             assertTrue(stops >= 2);
-            assertEquals(residual, Math.toDegrees(run.m.route.heading - goal), 1e-6);
+            assertEquals(residual, Math.toDegrees(goal - run.m.route.heading), 1e-6);
             if (residual < 4) {
                 assertEquals(run.m.reason, P2, run.m.stage);
                 run.parked();

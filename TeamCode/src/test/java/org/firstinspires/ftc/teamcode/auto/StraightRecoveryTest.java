@@ -185,16 +185,16 @@ public class StraightRecoveryTest {
             run.ticksPerStep = 0;
             run.dl = run.dr = 0;
             for (int i = 0; i < 30 && run.m.output != WheelSpeeds.STOP; i++) {
-                run.l += 15;
-                run.r += 15;
+                run.l += run.m.route.direction * 15;
+                run.r += run.m.route.direction * 15;
                 run.step();
             }
             assertEquals(leg, run.m.stage);
             assertTrue(run.m.straightStatus(), run.m.straightStatus().contains("Settling"));
             assertTrue(run.m.route.signedLineTicks() > 40);
             // Short coast after braking keeps both relative legs inside the 200 tick recovery bound.
-            run.l += 10;
-            run.r += 10;
+            run.l += run.m.route.direction * 10;
+            run.r += run.m.route.direction * 10;
             run.step();
             assertTrue(run.m.route.signedLineTicks() <= 200);
             run.ticksPerStep = 20;

@@ -30,31 +30,30 @@ final class SafeMission {
 
     static Path line(int i) { return new Path(new BezierLine(POINTS[i - 1], POINTS[i])); }
 
-    // Include the final chassis pose. A locally cheaper reverse departure costs more at Point2.
+    // PARK is position-scored. The final chassis may point along or opposite the line.
     static double rotation(double heading, boolean reverse2, boolean reverse3) {
         double a = POINTS[2].getHeading() + (reverse2 ? Math.PI : 0);
         double b = POINTS[3].getHeading() + (reverse3 ? Math.PI : 0);
-        return Math.abs(normalizeRadians(a - heading)) + Math.abs(normalizeRadians(b - a))
-                + (reverse3 ? Math.PI : 0);
+        return Math.abs(normalizeRadians(a - heading)) + Math.abs(normalizeRadians(b - a));
     }
 
     // Provisional TimedAuto windows from main. No per-ball timing is measured.
     static final long SPINUP_MS = 3000, SHOOT_MS = 5000;
-    // The last run spent 5.1 s in DEPART alone. Reserve another 11 s for
-    // the two longer lines and corner (planning allowance, not a measured park).
-    static final long PARK_RESERVE_MS = 16000;
+    // Provisional RT cap near a 544 ms permitted TeleOp command in the Hub
+    // log. This is not a measured ball transit time.
+    static final long FEED_MS = 550;
     private static final double PARK_TOL = Math.toRadians(4);
     final DryRoute route;
     final VisionCross vision = new VisionCross(0, VisionCross.Frame.CAMERA,
             VisionMount.UNKNOWN, VisionMount.UNKNOWN, 0);
     private final ShotLock lock;
     private final long start;
-    private final int[] prior = new int[3];
+    private final int[] prior = new int[3], reverseTicks = new int[3];
     long departureMs = -1;
     private long last, stillSince, pulseEnd;
-    private long spinStart = -1, feedStart = -1;
+    private long spinStart = -1, feedStart = -1, alignedAt = -1;
     private double yaw, goal, settledHeading;
-    private MotionPrimitive motion;
+    MotionPrimitive motion;
     private int sign;
     Stage stage;
     WheelSpeeds output = WheelSpeeds.STOP;
@@ -97,6 +96,7 @@ final class SafeMission {
     private void straight(Stage next) {
         stage = next;
         route.monitorPivot(false);
+        if (!route.fault.isEmpty()) { abort(route.fault); return; }
         sign = 1;
         motion = new MotionPrimitive.Straight(route);
     }
@@ -140,8 +140,7 @@ final class SafeMission {
 
     private void planDeparture() {
         // pivot() takes the shortest turn from the current settled IMU heading.
-        route.advance();
-        pivot(DEPART, POINTS[2].getHeading());
+        pivot(DEPART, route.advance());
     }
 
     private double pivotTolerance() {
@@ -165,8 +164,7 @@ final class SafeMission {
                 break;
             case DEPART: straight(P2); break;
             case P2:
-                route.advance();
-                pivot(CORNER, POINTS[3].getHeading());
+                pivot(CORNER, route.advance());
                 break;
             case CORNER: straight(PARK); break;
             case PARK: stage = COMPLETE; break;
@@ -225,7 +223,13 @@ final class SafeMission {
         } else if (motion == null) {
             if (now - stillSince >= 250_000_000L) arrived(now, ticks);
         } else {
-            output = motion.step(now, ticks, route.heading, motion.ready ? sign : 0);
+            // Present positive travel to the unchanged straight controller,
+            // including precision recovery. Reverse translation, never yaw.
+            boolean reverse = motion instanceof MotionPrimitive.Straight && route.direction < 0;
+            if (reverse) for (int i = 0; i < 3; i++) reverseTicks[i] = -ticks[i];
+            output = motion.step(now, reverse ? reverseTicks : ticks, route.heading, motion.ready ? sign : 0);
+            if (reverse && output != WheelSpeeds.STOP)
+                output = new WheelSpeeds(-output.frontRight, -output.frontLeft, -output.rearRight, -output.rearLeft);
             if (motion.done) {
                 // 1797710441905 settled at 157.843° for a 154.755° departure.
                 // Only a completed, stopped trim may use the parking tolerance.
@@ -240,24 +244,28 @@ final class SafeMission {
     }
 
     boolean prepareShooter(long now) {
-        // The physical rear pivot finished at 9785 ms. Overlap spin-up with
-        // its final quadrant, leaving the park reserve intact. Feeding is AIM-only.
-        boolean approaching = stage == REAR_TURN
-                && Math.abs(normalizeRadians(REAR - route.heading)) <= Math.PI / 2;
-        return (approaching || stage == AIM) && scoringLeft(now) > 100;
+        // Start at the stationary P1 boundary, before the IMU pivot ramp.
+        return (stage == REAR_TURN || stage == AIM) && elapsed(now) < BUDGET;
     }
 
     void shooterStarted(long now) { spinStart = now; }
 
+    boolean spinTimedOut(long now) {
+        return spinStart >= 0 && now - spinStart >= SPINUP_MS * 1_000_000L;
+    }
+
     long scoringLeft(long now) {
-        long left = BUDGET - elapsed(now) - PARK_RESERVE_MS;
+        long left = BUDGET - elapsed(now);
         return feedStart < 0 ? left : Math.min(left, SHOOT_MS - (now - feedStart) / 1_000_000L);
     }
 
     private void score(long now, int[] ticks, TargetObservation raw, boolean ready) {
         if (!vision.done()) {
             output = vision.fineAlignment(now, ticks, route.heading, raw);
-            if (vision.state == VisionCross.State.COMPLETE) settledHeading = route.heading;
+            if (vision.state == VisionCross.State.COMPLETE) {
+                settledHeading = route.heading;
+                alignedAt = now;
+            }
             if (vision.state == VisionCross.State.ABORT && !vision.targetFailed) {
                 abort(vision.reason);
                 return;
@@ -279,7 +287,15 @@ final class SafeMission {
             return;
         }
         boolean locked = lock.update(t, now, now - stillSince >= 250_000_000L);
-        if (spinStart < 0 || now - spinStart < SPINUP_MS * 1_000_000L) return;
+        if (feedStart < 0 && now - alignedAt >= SPINUP_MS * 1_000_000L) {
+            depart("Scoring lock timeout");
+            return;
+        }
+        if (spinStart < 0 || now < spinStart) return;
+        if (!ready && feedStart < 0 && spinTimedOut(now)) {
+            depart("Shaft not ready");
+            return;
+        }
         if (feed) {
             // Split the bounded RT window across at most four starts. A speed
             // dip cuts both outputs immediately and consumes this attempt.
@@ -292,11 +308,7 @@ final class SafeMission {
             }
         } else if (locked && ready && attempts < PRELOAD) {
             if (feedStart < 0) feedStart = now;
-            // Leave time to re-lock between starts. A shortened window
-            // never extends a command past its share of the 5 s limit.
-            long slot = (scoringLeft(now) - 100) / (PRELOAD - attempts);
-            long duration = Math.min(SHOOT_MS / PRELOAD, slot - ShotLock.SETTLE_MS);
-            if (duration <= 0) { depart("Scoring cutoff"); return; }
+            long duration = Math.min(FEED_MS, scoringLeft(now) - 100);
             attempts++;
             pulseEnd = now + duration * 1_000_000L;
             feed = true;

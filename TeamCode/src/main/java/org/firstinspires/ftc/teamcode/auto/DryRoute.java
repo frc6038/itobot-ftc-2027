@@ -3,6 +3,8 @@ package org.firstinspires.ftc.teamcode.auto;
 import static org.firstinspires.ftc.teamcode.math.AngleMath.normalizeRadians;
 
 import com.pedropathing.geometry.Pose;
+import com.pedropathing.geometry.BezierLine;
+import com.pedropathing.paths.Path;
 
 /** RED field, metres and CCW radians. No speed or track-width calibration is inferred. */
 final class DryRoute {
@@ -30,7 +32,8 @@ final class DryRoute {
     private final int[] previous = new int[3];
     private boolean localized, driven, finalPivot, pivoting;
     private double previousYaw, pivotX, pivotY;
-    double frontCommonTicks, peakCommonTicks;
+    double frontCommonTicks, peakCommonTicks, scrubSpreadM;
+    private double lineHeading;
     private final int[] pivotTravel = new int[3];
     int path, direction = 1;
     double x, y, heading, progress, error, steering;
@@ -58,12 +61,33 @@ final class DryRoute {
         }
     }
 
-    void advance() {
-        // Start each SAFE line in its own local frame. The incoming endpoint
-        // and scrub are uncertain, so never steer back to an inferred global pose.
-        x = SafeMission.POINTS[path].getX() * Route.IN;
-        y = SafeMission.POINTS[path].getY() * Route.IN;
+    // Choose the nearer chassis orientation for this segment. With either
+    // orientation allowed at PARK the same choice at the corner minimizes total yaw.
+    double advance() {
         path++;
+        double bearing = targetBearing();
+        direction = Math.abs(normalizeRadians(bearing - heading)) > Math.PI / 2 ? -1 : 1;
+        return normalizeRadians(bearing + (direction < 0 ? Math.PI : 0));
+    }
+
+    private double targetBearing() {
+        Pose target = SafeMission.POINTS[path];
+        return Math.atan2(target.getY() * Route.IN - y, target.getX() * Route.IN - x);
+    }
+
+    // After the pivot, freeze one line from the continuous estimate to the
+    // original field endpoint. Never move the endpoint during braking/recovery.
+    private void correctedLine() {
+        Pose from = SafeMission.POINTS[path - 1], to = SafeMission.POINTS[path];
+        lineHeading = targetBearing();
+        double drift = Math.hypot(x - from.getX() * Route.IN, y - from.getY() * Route.IN);
+        if (drift > 240 * scale || Math.abs(normalizeRadians(lineHeading - to.getHeading())) > Math.toRadians(10)) {
+            fault = "Waypoint correction limit";
+            return;
+        }
+        Pose origin = new Pose(x / Route.IN, y / Route.IN, heading);
+        paths[path] = new PedroBridge(new Path(new BezierLine(origin, to)));
+        if (!(paths[path].length / scale <= 5000)) fault = "Corrected leg travel limit";
         project();
     }
 
@@ -75,6 +99,7 @@ final class DryRoute {
         pivoting = enabled;
         pivotX = x;
         pivotY = y;
+        if (!enabled && segment == null && path > 1) correctedLine();
     }
 
     DryRoute(Segment segment, int mm, double measuredTicks) {
@@ -105,9 +130,15 @@ final class DryRoute {
             double ds = MotionPrimitive.forwardTicks(ticks[0] - previous[0],
                     ticks[1] - previous[1], ticks[2] - previous[2]) * scale * EncoderPose.sinc(dh / 2);
             if (segment == null && pivoting) {
-                // Wheel scrub is not field translation. Use front common motion only
-                // as a veto, including coast and vision, never as measured XY.
-                frontCommonTicks += ((ticks[0] - previous[0]) + (double)(ticks[1] - previous[1])) / 2;
+                // Opposite front wheel rotation cancels in the common component.
+                // It is a noisy longitudinal proxy. Lateral scrub is unobservable.
+                double common = ((ticks[0] - previous[0]) + (double)(ticks[1] - previous[1])) / 2;
+                double pivotDs = common * scale * EncoderPose.sinc(dh / 2);
+                // Accumulated disagreement with the three-wheel model, not a
+                // statistical accuracy claim or a bound on lateral displacement.
+                scrubSpreadM += Math.abs(ds - pivotDs);
+                ds = pivotDs;
+                frontCommonTicks += common;
                 peakCommonTicks = Math.max(peakCommonTicks, Math.abs(frontCommonTicks));
                 int max = 0;
                 for (int i = 0; i < 3; i++) {
@@ -124,15 +155,18 @@ final class DryRoute {
                     for (int i = 0; i < 3; i++)
                         if (pivotTravel[i] * 6 < max) fault = "Pivot stalled encoder " + i;
                 }
-            } else {
-                x += ds * Math.cos(heading + dh / 2);
-                y += ds * Math.sin(heading + dh / 2);
             }
+            x += ds * Math.cos(heading + dh / 2);
+            y += ds * Math.sin(heading + dh / 2);
             heading = normalizeRadians(heading + dh);
         }
         System.arraycopy(ticks, 0, previous, 0, 3);
         previousYaw = yaw;
         localized = true;
+        if (segment == null && pivoting) {
+            error = paths[path].endDistance(x, y);
+            return;
+        }
         project();
         if (segment != null && pivoting && Math.hypot(x - pivotX, y - pivotY) > 40 * scale)
             fault = "Pivot displacement outside tolerance: inspect FL/RL";
@@ -144,7 +178,15 @@ final class DryRoute {
         curve.project(x, y, Math.min(curve.length, 400 * scale));
         progress = curve.distance / curve.length;
         error = curve.endDistance(x, y);
-        steering = PathTracker.bearingError(curve.targetX - x, curve.targetY - y, heading, false);
+        if (segment == null && path > 1) {
+            // Do not pivot toward a noisy point a few ticks away. Extend the
+            // tangent for steering only, retaining the real stopping distance.
+            double cross = -(x - pivotX) * Math.sin(lineHeading) + (y - pivotY) * Math.cos(lineHeading);
+            double course = lineHeading - Math.atan2(cross, 400 * scale);
+            steering = normalizeRadians(course - heading - (direction < 0 ? Math.PI : 0));
+        } else {
+            steering = PathTracker.bearingError(curve.targetX - x, curve.targetY - y, heading, false);
+        }
         if (curve.crossTrack > 60 * scale) fault = "Path deviation";
     }
 
@@ -198,6 +240,9 @@ final class DryRoute {
     // or a negative residual after crossing the endpoint plane.
     double signedLineTicks() {
         Pose from = SafeMission.POINTS[path - 1], to = SafeMission.POINTS[path];
+        if (path > 1)
+            return ((to.getX() * Route.IN - x) * Math.cos(lineHeading)
+                    + (to.getY() * Route.IN - y) * Math.sin(lineHeading)) / scale;
         double dx = (to.getX() - from.getX()) * Route.IN;
         double dy = (to.getY() - from.getY()) * Route.IN;
         return ((to.getX() * Route.IN - x) * dx + (to.getY() * Route.IN - y) * dy)

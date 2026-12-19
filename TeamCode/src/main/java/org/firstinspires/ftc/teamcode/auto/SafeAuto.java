@@ -22,7 +22,7 @@ public final class SafeAuto extends OpMode {
     private final VisionCross stream = new VisionCross(0, VisionCross.Frame.CAMERA,
             VisionMount.UNKNOWN, VisionMount.UNKNOWN, 0);
     private SafeCalibration calibration;
-    private boolean terminal, spinning, live;
+    private boolean terminal, spinning, live, lastFeed;
     private long start, report, previousCycle;
     private final MotionPrimitive.Straight rest = new MotionPrimitive.Straight();
     private boolean stationary;
@@ -103,7 +103,7 @@ public final class SafeAuto extends OpMode {
         start = System.nanoTime();
         mission = new SafeMission(calibration.scale, start);
         session.offer("mode=AUTO scale=" + calibration.scale + " inventory=" + SafeMission.PRELOAD
-                + " parkMs=" + SafeMission.PARK_RESERVE_MS + " scoringFault=" + scoringFault);
+                + " shootWindowMs=" + SafeMission.SHOOT_MS + " scoringFault=" + scoringFault);
         if (mission.done()) { finish(null); return; }
         if (cancelled()) { finish("Operator abort"); return; }
         snapshot = new DriveSnapshot(hardwareMap, 3);
@@ -165,12 +165,17 @@ public final class SafeAuto extends OpMode {
                     }
                     shooter.update();
                     scoringFault = shooter.gate.fault;
+                    if (scoringFault.isEmpty() && !shooter.reachedSpeed() && mission.spinTimedOut(now))
+                        scoringFault = "Shaft startup timeout";
                 }
             } catch (RuntimeException e) {
                 scoringFault = "Shooter I/O: " + e;
             }
         }
-        if (spinning && !scoringFault.isEmpty()) stopScoring();
+        if (spinning && !scoringFault.isEmpty()) {
+            stopScoring();
+            session.offer("scoringFaultMs=" + mission.elapsed(now) + mechanismStatus() + " reason=" + scoringFault);
+        }
         mission.step(now, ticks, yaw, raw, spinning && shooter.gate.ready, scoringFault);
         if (mission.stage == AIM && !scoringFault.isEmpty()) mission.skipScoring(scoringFault);
         if (mission.done()) { finish(null); return; }
@@ -216,27 +221,37 @@ public final class SafeAuto extends OpMode {
         }
         DryRoute r = mission.route;
         TargetObservation t = mission.vision.corrected;
+        if (lastFeed != mission.feed) {
+            lastFeed = mission.feed;
+            session.offer("feedEdgeMs=" + mission.elapsed(now) + mechanismStatus());
+        }
         session.sample(mission.stage.name(), now, ticks, yaw, imu.yawRateRadiansPerSecond(),
-                mission.output, mission.output, "legEstimateM=" + r.x + "," + r.y + "," + r.heading
+                mission.output, mission.output, "estimateM=" + r.x + "," + r.y + "," + r.heading
                 + " elapsedMs=" + mission.elapsed(now) + " errorM=" + r.error + " target=" + t.identity
                 + " corrected=" + t.rangeMeters + "," + t.bearingRadians + " ageNs=" + (now - t.timestampNanos)
                 + " frontCommonTicks=" + r.frontCommonTicks
-                + " scoringFault=" + scoringFault + " spinning=" + spinning + " intake=" + (intake == null ? 0 : intake.getCommandedPower())
+                + " direction=" + r.direction + " scrubSpreadM=" + r.scrubSpreadM
+                + " scoringFault=" + scoringFault + " spinning=" + spinning + mechanismStatus()
                 + " ready=" + (spinning && shooter.gate.ready) + " feed=" + mission.feed
                 + " attempts=" + mission.attempts + mission.straightStatus() + " reason=" + mission.reason);
         if (now - report >= 200_000_000L) {
             report = now;
             telemetry.addData("Stage / ms", "%s / %d", mission.stage, mission.elapsed(now));
-            telemetry.addData("Leg estimate in, IMU deg (scrub unknown)", "%.2f %.2f %.2f", r.x / Route.IN, r.y / Route.IN,
+            telemetry.addData("Estimate in, IMU deg (scrub uncertain)", "%.2f %.2f %.2f", r.x / Route.IN, r.y / Route.IN,
                     Math.toDegrees(r.heading));
             telemetry.addData("Attempts / pulses", "%d / %d", mission.attempts, mission.pulses);
             if (spinning) shooter.show(telemetry);
         }
     }
 
+    private String mechanismStatus() {
+        return (shooter == null ? " shooter=unavailable" : " " + shooter.autoStatus())
+                + " intake=" + (intake == null ? 0 : intake.getCommandedPower());
+    }
+
     static boolean commandFeed(ShooterSubsystem shooter, IntakeSubsystem intake, boolean request) {
         // Mirror BaseTeleOp RT only after the regulated feeder interlock accepts.
-        boolean feeding = shooter.feed(request);
+        boolean feeding = shooter.feed(request && shooter.bothCommanded());
         intake.update(feeding ? 1.0 : 0.0, 0.0);
         return feeding == request;
     }
@@ -267,12 +282,12 @@ public final class SafeAuto extends OpMode {
             result = "AUTO " + mission.stage + " scoring=" + mission.scoring
                     + " attempts=" + mission.attempts + " pulses=" + mission.pulses
                     + " elapsedMs=" + mission.elapsed(System.nanoTime()) + " departureMs=" + mission.departureMs
-                    + " legEstimateM=" + r.x + "," + r.y + "," + r.heading + " reason=" + mission.reason;
+                    + " estimateM=" + r.x + "," + r.y + "," + r.heading + " reason=" + mission.reason;
         }
         if (mission != null) result += " FL/FR/RL=" + java.util.Arrays.toString(lastTicks)
                 + " frontCommonTicks=" + mission.route.frontCommonTicks
                 + " peakCommonTicks=" + mission.route.peakCommonTicks;
-        session.finish("END " + result);
+        session.finish("END " + result + mechanismStatus());
         showResult();
     }
 

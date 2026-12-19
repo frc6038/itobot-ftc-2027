@@ -396,6 +396,42 @@ public class ShooterSubsystemTest {
         rig.assertStopped();
     }
 
+    @Test public void autoChecksAnotherVelocityIntervalOnLateNearRestJitter() {
+        // Synthetic signed sample at the fault age. The Hub logged only the fault label.
+        Rig rig = Rig.configured();
+        rig.shooter.startSafeAuto();
+        for (int ms = 55; ms < 220; ms += 55) {
+            rig.ms = ms;
+            rig.shooter.update();
+        }
+        rig.assertSpinning();
+        rig.ms = 220;
+        rig.r.position = -1;
+        rig.r.speed = -20;
+        rig.shooter.update();
+        rig.ms = 232;
+        rig.shooter.update();
+        assertEquals(0, rig.l.power, 0);
+        assertEquals(0, rig.r.power, 0);
+        assertFalse(rig.shooter.feed(true));
+        assertTrue(rig.shooter.autoStatus().contains("shaftTps=-20.0 shaftTicks=-1 shaftDelta=-1"));
+        rig.ms = 275;
+        rig.r.position = 0;
+        rig.r.speed = 0;
+        rig.shooter.update();
+        assertFalse(rig.shooter.gate.responsive);
+        rig.sample(330, 200);
+        rig.assertSpinning();
+        for (int ms = 350; ms < 800; ms += 20) rig.sample(ms, 3400);
+        assertTrue(rig.shooter.feed(true));
+        String status = rig.shooter.autoStatus();
+        assertTrue(status, status.contains("shooterLeft=" + rig.l.power + " shooterRight=" + rig.r.power));
+        assertTrue(status, status.contains("shaftTps=3400.0") && status.contains("feeder=1.0"));
+        rig.shooter.stop();
+        rig.assertStopped();
+        assertTrue(rig.shooter.autoStatus().contains("feeder=0.0"));
+    }
+
     @Test public void safeAutoRejectsReverseStallInvalidAndOverSpeed() {
         for (double speed : new double[]{-20, -200, Double.NaN, 0, 4000}) {
             Rig rig = Rig.configured();

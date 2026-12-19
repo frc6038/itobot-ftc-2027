@@ -2,28 +2,30 @@
 
 Kırmızı taraf için tek atış noktası. Başlangıç (58.924, 7.7911, 90°), P1 (58.7151, 29.1077, 90.5613°), Point2 (32.6338, 41.4057, 154.755°), PARK (10.9649, 97.3269, 111.1808°). Konumlar inç. Üç düz hattın toplamı 2.797190 m. P1’de şasi −89.4387° yönüne döner. Kamera düzeltmesi eski optik merkeze bir kez uygulanır. Hizalama bu optik çerçevede yapılır.
 
-P1’den nominal çıkış için durarak yapılan dönüşlerin mutlak toplamı aşağıdadır. Son PARK yönü dahildir.
+[FIRST PARK ölçütü](https://ftc-resources.firstinspires.org/ftc/event/official-scorer-training#page=14) robotun en az bir bölümünün LOADING ZONE içinde olmasını ister. Son şasi yönü için ek dönüş yapılmaz. Nominal P1 çıkışından itibaren iki dönüşün mutlak toplamları aşağıdadır.
 
-| P2 | P3 | Toplam |
+| Point2 | PARK | Toplam |
 |---|---|---:|
-| İleri | İleri | 159.3805° |
-| Geri | İleri | 200.6195° |
-| İleri | Geri | 432.2321° |
-| Geri | Geri | 287.7679° |
+| İleri | İleri | 159,3805° |
+| Geri | İleri | 200,6195° |
+| İleri | Geri | 252,2321° |
+| Geri | Geri | 107,7679° |
 
-P2 geri yönü −25.245° ilk dönüşü kısaltır. Point2 ve PARK dahil en kısa nominal seçenek ileri/ileri. Yazılım yalnız ileri/ileri sürer. Görüş düzeltmesi sıralamayı değiştirse bile doğrulanmamış geri sürüşe geçilmez.
+Her hat için durulmuş IMU yönünden daha az dönüş gerektiren sürüş yönü seçilir. Nominal durumda şasi −25,245° ve −68,8192° yönlerindeyken iki hat da geri gidilir. Ön mesafe sensörleri arka tarafı göremez. Geri gidilecek alan boş olmalıdır.
+
+Konum tahmini geçişlerde korunur. Dönüş sırasında ön enkoderlerin ortak hareketi IMU ile saha eksenlerine yansıtılır. Yanal kayma ölçülemez. `scrubSpreadM` ön tekerlerden ve üç enkoderden çıkarılan boyuna yolların biriken mutlak farkıdır. Gerçek konum hatası bilinmiyor. Dönüşten sonra tahmini konumdan sabit hedefe yeni düz hat çizilir. Başlangıç sapması 240 tiki veya doğrultu farkı 10°’yi aşarsa görev durur. Son yaklaşmada yön hesabı için 400 tik ileriye bakılır. Fren mesafesi ve varış denetimi gerçek hedef koordinatlarını kullanır.
 
 ## Sürüş gücü ve kayıtlar
 
-SAFE-AUTO-003 sürüş ve ortak IMU/görüş dönüşlerinde 1,0 normalize komuta izin verir. Bu değer motor torku ölçümü değildir. Hız hatası ve kalan mesafe komutu belirler. Tahmini frenleme, sınırlı son düzeltme ve duruş kontrolleri korunur. [19 Aralık hız ve fren kayıtları](straight-tick-test.md) önceki sürümlere aittir. Yeni ayarın fiziksel duruşu ve park süresi henüz doğrulanmadı. Kalıcı mesafe profili değişmez.
+Düz sürüşte güç sınırı 0,65, IMU dönüşlerinde 1,0’dır. Bu değer motor torku ölçümü değildir. Hız hatası ve kalan mesafe komutu belirler. Tahmini frenleme, sınırlı son düzeltme ve duruş kontrolleri korunur. [19 Aralık hız ve fren kayıtları](straight-tick-test.md) önceki sürümlere aittir. Yeni ayarın fiziksel duruşu ve park süresi henüz doğrulanmadı. Kalıcı mesafe profili değişmez.
 
 USB üzerinden son başarısız SAFE AUTO hareket kaydını almak ve son satırını görmek için `./scripts/latest-auto.sh --failed-safe` çalıştırın. Son satırdaki ABORT nedenini ve hemen önceki evre, enkoder, yön ve güç kayıtlarını birlikte değerlendirin.
 
 ## Erken duruş düzeltmesi
 
-SAFE-AUTO-004 ile P1, Point2 ve PARK düz sürüşlerinde fren sonrası 250 ms hareketsizlik beklenir. Robot hedefin 40 tikten fazla gerisinde ve en çok 200 tik uzağındaysa, başlık ve sensörler geçerliyken ileri yönde hassas yaklaşma yapılabilir. Aşırı geçişte geri manevra yoktur. Varış için hat üzerindeki tahmini uç nokta hatası yine en fazla 40 tik olmalıdır.
+SAFE-AUTO-004 ile P1, Point2 ve PARK düz sürüşlerinde fren sonrası 250 ms hareketsizlik beklenir. Robot hedefin 40 tikten fazla gerisinde ve en çok 200 tik uzağındaysa, başlık ve sensörler geçerliyken hat yönünde hassas yaklaşma yapılabilir. Aşırı geçişte geri manevra yoktur. Varış için hat üzerindeki tahmini uç nokta hatası yine en fazla 40 tik olmalıdır.
 
-İki deneme toplam 3 saniyeyi ve ilk eksik mesafe artı 40 tiki aşamaz. Etap ve 29 saniyelik görev süreleri sıfırlanmaz. Normal güç sınırı 1,0 kalır. Yalnız hassas yaklaşmada azami komut 0,55 ve hız hedefi en çok 200 tik/sn. Bunlar denetleyici sınırlarıdır. Yeni fiziksel ölçüm yapılmadı. Kayıtlarda `phase=Precision approach`, `tps` ve `signedRemainingTicks` alanlarını izleyin.
+İki deneme toplam 3 saniyeyi ve ilk eksik mesafe artı 40 tiki aşamaz. Etap ve 29 saniyelik görev süreleri sıfırlanmaz. Yalnız hassas yaklaşmada azami komut 0,55 ve hız hedefi en çok 200 tik/sn. Bunlar denetleyici sınırlarıdır. Yeni fiziksel ölçüm yapılmadı. Kayıtlarda `phase=Precision approach`, `tps` ve `signedRemainingTicks` alanlarını izleyin.
 
 5a1dc72 sürümünün 1797705933995 oturumu 3664 ms'de P1'de 93,17 mm artık mesafeyle sona erdi. JVM testi 19 kayıtlı enkoder ve IMU örneğini aralarına birer doğrusal ara örnek ekleyerek oynatır. Son kayıt sonrasındaki hareket simülasyondur.
 
@@ -44,6 +46,12 @@ USB hedefinin Control Hub olduğunu doğrulayın. SAFE AUTO sürüş profili `/s
 
 - P1, Point2 ve PARK ayrı düz hatlardır. IMU yönü süreklidir. Dönüşte üç enkoder ayrı izlenir. Ön tekerlerin ortak hareket sınırı 40 tik + ortalama mutlak ön teker yolunun %6’sı, en çok 180 tiktir. Teker başına sınır 3000 tiktir. Bunlar yazılım sınırlarıdır. Merkez kayması ve gerçek saha konumu belirsizdir. PARK sonrasında ek dönüş yoktur.
 - f35c582 sürümünün 1797710441905 oturumunda RED SCORING hizalaması tamamlandı. Geçmiş atış profili olmadığı için atıcı kapalı kaldı. DEPART 11235 ms’de başladı, 16335 ms’de hedef 154,755° iken 157,843° ile durdu. Duruş ve son düzeltme tamamlandıktan sonra DEPART ve CORNER için görev düzeyinde 4° kabul edilir. Arka dönüşün 3° sınırı, IMU denetleyicisi ve hareket korumaları değişmedi. Park dönüşü güncel durulmuş IMU yönünden hesaplanır.
-- Geçmiş koşu onayı gerekmez. Arka dönüşün son 90° bölümünde 3400 tik/sn ortak mil denetimi başlar. İki atıcı motoru sağ enkoderi kullanır. Intake ve feeder birlikte, yalnız duruşta, taze RED SCORING kilidi ve hazır mil varken çalışır. Kamera düzeltmesi ve 0° nişan ofseti korunur. Görüş yakalama sınırları fiziksel isabet garantisi vermez.
-- main dalındaki TimedAuto süreleri geçici ayardır. Mil başlangıcından itibaren en az 3 s beklenir. İlk beslemeden itibaren en çok 5 s içinde kalan zaman en fazla dört denemeye bölünür. Hız düşerse iki besleme çıkışı kesilir ve o deneme tüketilir. Yeni deneme için tekrar kilit ve hız gerekir. Parça çıkışını ölçen sensör yoktur. Dört ön yük dışında parça alınmamalıdır. PULSES_COMPLETE yalnızca komutları sayar.
-- START’tan itibaren 29 s görev sınırı içinde son 16 s parka ayrılır. Bu, çıkış dönüşündeki 5,1 s ile kalan iki hat ve köşe için 11 s tahminine dayanır. Skor süresi gerektiğinde kısalır. Kamera, atıcı veya besleme hatasında çıkışlar kapatılır ve sürüş sağlıklıysa PARK denenir. Kritik sürüş, IMU veya enkoder hatasında ya da mekanizmalar güvenle kapatılamazsa görev durur. Yeni ayarlar henüz sahada doğrulanmadı.
+- Kamera hazırsa P1 duruşundan hemen sonra arka dönüş başlarken 3400 tik/sn ortak mil denetimi açılır. İki atıcı motoru sağ enkoderi kullanır. İlk hız doğrulaması için 3 s sınır vardır. Taze RED SCORING kilidinde, robot durmuş ve mil hazırken iki atıcıya güç veriliyorsa intake ve feeder birlikte açılır.
+- İlk beslemeden itibaren 5 s içinde en fazla dört deneme yapılır. 550 ms komut süresi geçici bir sınırdır. TeleOp kaydında 544 ms açık kalan RT komutu vardır. Tek parça geçiş süresi ölçülmedi. Hız düşerse iki besleme çıkışı kesilir ve o deneme tüketilir. Yeni deneme için tekrar kilit ve hız gerekir. Parça çıkışını ölçen sensör yoktur. Dört ön yük dışında parça alınmamalıdır. PULSES_COMPLETE yalnızca komutları sayar.
+- Sabit PARK rezervi yoktur. Besleme bittiğinde tüm üst mekanizmalar kapanır. Kamera, atıcı veya besleme hatasında sürüş sağlıklıysa PARK denenir. Kritik sürüş, IMU veya enkoder hatasında, mekanizmalar güvenle kapatılamazsa ya da START’tan itibaren 29 s dolduğunda görev durur.
+
+## e49738e koşusu ve tekrar testi
+
+1797711089977 oturumunda P1 4016 ms’de, arka dönüş 10389 ms’de tamamlandı. Atıcı yazılımı 7318 ms’de etkin görünüyordu. 7554 ms’de `Invalid/reversed right encoder` hatası kaydedildi. Ham hız ve sayaç farkı kaydedilmediği için alt neden belirsiz. İlk ileri yanıt öncesinde 500 ms içinde tek bir ters işaretli, en çok 1 tik ve 20 tik/sn büyüklüğünde örnekte güç kesilip 50 ms sonra tekrar okunur. Süreler sıfırlanmaz. Sürekli ters hareket veya geçersiz geri bildirim atıcıyı durdurur. Yeni kayıtta `shooterLeft`, `shooterRight`, `intake`, `feeder` son güç komutlarını, `shaftTps`, `shaftTicks`, `shaftDelta` son mil örneğini gösterir.
+
+Eski ileri çıkış dönüşü 4553 ms sürdü. 17479 ms’de Point2’ye tahmini 87 mm kala `Unsafe recovery heading` görevi durdurdu. SafeAutoReplayTest kaydedilen enkoder, IMU ve frenleme evrelerini ara örneklerle oynatır. Eski Point2 yaklaşması ayrıca kendi başlangıç koordinatlarında sınanır. Yeni dönüşten sonraki hareket, sağlıklı mil ve hedef tepkileri simülasyondur. Gerçek atış ve PARK doğrulanmadı.
