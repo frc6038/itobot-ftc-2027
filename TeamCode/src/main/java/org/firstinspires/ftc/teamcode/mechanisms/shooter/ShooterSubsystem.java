@@ -13,7 +13,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import java.util.function.DoubleSupplier;
 import java.util.function.LongSupplier;
 
-/** Single owner of the two shaft motors and feeder. Only competition can request feed. */
+/** Single owner of the two shaft motors and feeder. */
 public final class ShooterSubsystem {
     enum Run {
         OFF,
@@ -21,7 +21,11 @@ public final class ShooterSubsystem {
         RIGHT_PULSE,
         BASELINE,
         TRIAL,
-        COMPETITION, LEGACY_TELEOP;
+        COMPETITION, LEGACY_TELEOP, LEGACY_AUTO;
+
+        boolean legacy() {
+            return this == LEGACY_TELEOP || this == LEGACY_AUTO;
+        }
 
         boolean controlled() {
             return this == TRIAL || this == COMPETITION;
@@ -46,15 +50,20 @@ public final class ShooterSubsystem {
     private int rightDelta, acceptedTicks;
     private double leftCommand, rightCommand, feederCommand, sampledSpeed = Double.NaN;
 
-    public boolean reachedSpeed() { return gate.readyMs > 0; }
+    public boolean readyToFeed() {
+        if (!run.legacy()) return run == Run.COMPETITION && gate.ready;
+        return bothCommanded() && gate.fault.isEmpty()
+                && clock.getAsLong() - legacyStarted >= LEGACY_SPINUP_MS;
+    }
 
     public boolean bothCommanded() { return leftCommand > 0 && rightCommand > 0; }
 
     /** Last successful SDK power writes, not inferred motor torque. */
     public String autoStatus() {
-        return "shooterLeft=" + leftCommand + " shooterRight=" + rightCommand
-                + " shaftTps=" + sampledSpeed + " shaftTicks=" + ticks
-                + " shaftDelta=" + rightDelta + " feeder=" + feederCommand;
+        return "mode=" + run + " shooterLeft=" + leftCommand + " shooterRight=" + rightCommand
+                + (run.legacy() ? " shaftFeedback=off leftA=" + leftAmps + " rightA=" + rightAmps
+                    : " shaftTps=" + sampledSpeed + " shaftTicks=" + ticks + " shaftDelta=" + rightDelta)
+                + " feeder=" + feederCommand;
     }
 
     private static final double LEGACY_POWER = 0.95;
@@ -125,6 +134,10 @@ public final class ShooterSubsystem {
                 && validLimit(RIGHT_MAX_AMPS);
     }
 
+    public void startLegacyAuto() {
+        begin(Run.LEGACY_AUTO);
+    }
+
     public void startLegacyTeleOp() {
         begin(Run.LEGACY_TELEOP);
     }
@@ -151,9 +164,9 @@ public final class ShooterSubsystem {
             }
             run = next;
             if (!readHardware(true)) return;
-            if (next == Run.LEGACY_TELEOP) {
+            if (next.legacy()) {
+                setSharedPower(next == Run.LEGACY_AUTO ? AUTO_POWER : TELEOP_POWER);
                 legacyStarted = clock.getAsLong();
-                setSharedPower(LEGACY_POWER);
                 return;
             }
             double speed = right.getVelocity();
@@ -220,6 +233,10 @@ public final class ShooterSubsystem {
             trip("Motor or feeder disabled / wrong mode");
             return false;
         }
+        if (run.legacy() && (left.isOverCurrent() || right.isOverCurrent() || feeder.isOverCurrent())) {
+            trip("Hub overcurrent on shooter or feeder");
+            return false;
+        }
         battery = voltage.getAsDouble();
         if (!ShaftController.validVoltage(battery)) {
             trip("Invalid battery voltage");
@@ -253,7 +270,7 @@ public final class ShooterSubsystem {
         if (run == Run.OFF) return;
         try {
             long now = clock.getAsLong();
-            if (run == Run.LEGACY_TELEOP) {
+            if (run.legacy()) {
                 readHardware(false);
                 return;
             }
@@ -294,23 +311,14 @@ public final class ShooterSubsystem {
     public boolean feed(boolean request) {
         try {
             requested = request;
-            if (run == Run.LEGACY_TELEOP) {
-                if (!channelsOk()) {
-                    trip("Legacy motor channel fault");
-                    return false;
-                }
-                feeding = request && gate.fault.isEmpty()
-                        && clock.getAsLong() - legacyStarted >= 2500;
-                feeder.setPower(feeding ? 1.0 : 0.0);
-                return feeding;
-            }
-            if (request
-                    && run == Run.COMPETITION
-                    && (!channelsOk() || !gate.fresh(clock.getAsLong()))) {
+            boolean regulatedRequest = request && run == Run.COMPETITION;
+            if ((run.legacy() || regulatedRequest) && !channelsOk()
+                    || regulatedRequest && !gate.fresh(clock.getAsLong())) {
                 trip("Feed hardware or feedback lost");
                 return false;
             }
-            feeding = run == Run.COMPETITION && gate.permit(request, clock.getAsLong());
+            feeding = run.legacy() ? request && readyToFeed()
+                    : run == Run.COMPETITION && gate.permit(request, clock.getAsLong());
             if (feeder != null) {
                 feeder.setPower(feeding ? 1 : 0);
                 feederCommand = feeding ? 1 : 0;
@@ -341,6 +349,11 @@ public final class ShooterSubsystem {
 
 
     public void logTuningSample() {
+        if (run.legacy()) {
+            android.util.Log.i("ITOBOT_SHOOTER", "ms=" + clock.getAsLong() + " " + autoStatus()
+                    + " ready=" + readyToFeed());
+            return;
+        }
         android.util.Log.i("ITOBOT_SHOOTER",
             String.format(java.util.Locale.US,
                 "ms=%d run=%s target=%.2f actual=%.2f error=%.2f "
@@ -359,6 +372,11 @@ public final class ShooterSubsystem {
     }
 
     public void show(Telemetry t) {
+        if (run.legacy()) {
+            t.addData("Open loop / feed ready", "%.2f / %b", rightCommand, readyToFeed());
+            t.addData("Shooter amps L/R", "%.2f / %.2f", leftAmps, rightAmps);
+            return;
+        }
         t.addData(
                 "Last shaft / target / error ticks/s",
                 "%.1f / %.1f / %.1f",

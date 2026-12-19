@@ -41,6 +41,25 @@ public class TeleOpFeederTest {
         rig.assertFeed(expected);
     }
 
+    @Test public void legacyDriverStationNameIsExact() {
+        assertEquals("SON SON SON TELEOP", LegacyPowerTeleOp.class.getAnnotation(
+                com.qualcomm.robotcore.eventloop.opmode.TeleOp.class).name());
+    }
+
+    @Test public void timedMainRtNeedsNoCameraAndReleaseKeepsBothShootersRunning() {
+        rig.shooter.startLegacyTeleOp();
+        rig.sample(2499, 0);
+        command(true, false, null, TargetObservation.NONE, false, 2499, false);
+        rig.sample(2500, 0);
+        command(true, false, null, TargetObservation.NONE, false, 2500, true);
+        rig.sample(2600, 0);
+        command(false, false, null, TargetObservation.NONE, false, 2600, false);
+        rig.assertSpinning();
+        assertTrue(rig.shooter.autoStatus().contains("shooterLeft=0.95 shooterRight=0.95"));
+        rig.shooter.stop();
+        rig.assertStopped();
+    }
+
     private void assisted(int ms, boolean expected) {
         rig.sample(ms, 1000);
         command(true, true, lock, frame(ms), true, ms, expected);

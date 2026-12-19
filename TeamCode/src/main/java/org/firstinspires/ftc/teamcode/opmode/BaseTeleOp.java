@@ -31,6 +31,8 @@ abstract class BaseTeleOp extends OpMode {
     private RevImuHeadingSource heading;
     private ShotLock shotLock;
     private IntakeSubsystem intake;
+    private RevIntakeIO intakeIO;
+    private boolean intakeFault;
     private DualServoLift lift;
     private String liftStatus;
     private boolean liftInitFault;
@@ -47,6 +49,7 @@ abstract class BaseTeleOp extends OpMode {
     @Override
     public void init() {
         intake = null;
+        intakeFault = false;
         shooter = new ShooterSubsystem(hardwareMap, !profile.shooterEnabled());
         lift = null;
         liftInitFault = false;
@@ -73,7 +76,8 @@ abstract class BaseTeleOp extends OpMode {
                 RobotConfig.Drive.MANUAL_ROTATION_THRESHOLD);
         if (RobotConfig.Intake.ENABLED) {
             try {
-                intake = new IntakeSubsystem(new RevIntakeIO(hardwareMap),
+                intakeIO = new RevIntakeIO(hardwareMap);
+                intake = new IntakeSubsystem(intakeIO,
                         RobotConfig.Intake.INTAKE_POWER, RobotConfig.Intake.OUTTAKE_POWER,
                         RobotConfig.Intake.TRIGGER_DEADBAND);
             } catch (RuntimeException error) {
@@ -111,14 +115,12 @@ abstract class BaseTeleOp extends OpMode {
     @Override
     public void start() {
         if (lift != null) lift.startDirect(gamepad1.x, gamepad1.y);
-        if (profile == TeleOpProfile.LEGACY_POWER) {
-            shooter.startLegacyTeleOp();
-        } else if (profile.shooterEnabled()) {
-            if (RobotConfig.Vision.TELEOP_FEED_VERIFIED) {
+        if (profile.shooterEnabled()) {
+            if (profile == TeleOpProfile.COMPETITION && RobotConfig.Vision.TELEOP_FEED_VERIFIED) {
                 shotLock = new ShotLock(alliance, RobotConfig.Vision.AIM_BEARING_OFFSET_RADIANS,
                         RobotConfig.Vision.MIN_RANGE_METERS, RobotConfig.Vision.MAX_RANGE_METERS);
             }
-            shooter.start();
+            shooter.startLegacyTeleOp();
         }
     }
 
@@ -134,6 +136,12 @@ abstract class BaseTeleOp extends OpMode {
 
     private void activeLoop() {
         shooter.update();
+        if (profile.shooterEnabled() && intake != null && !intakeFault && !intakeIO.channelReady()) {
+            intakeFault = true;
+            shooter.stop();
+            intake.stop();
+        }
+        if (intakeFault) telemetry.addLine("Intake channel or overcurrent fault - scoring stopped");
         if (lift != null) lift.updateDirect(gamepad1.x, gamepad1.y);
         if (gamepad1.a) drive.zeroHeading();
         // A stick override suspends aiming but must never turn LB + RT into manual feed.
@@ -152,15 +160,15 @@ abstract class BaseTeleOp extends OpMode {
         boolean intakeOnly = lt > RobotConfig.Intake.TRIGGER_DEADBAND
                 && rt <= RobotConfig.Intake.TRIGGER_DEADBAND;
         boolean intakeAndFeed = rtOnly(lt, rt);
-        boolean hardwareOk = intake != null && !liftInitFault && (lift == null || lift.fault().isEmpty());
+        boolean hardwareOk = intake != null && !intakeFault && !liftInitFault && (lift == null || lift.fault().isEmpty());
         boolean request = profile.feederPower(hardwareOk && intakeAndFeed) > 0;
-        boolean still = request && aiming && shotLock != null && shooter.gate.ready
+        boolean still = request && aiming && shotLock != null && shooter.readyToFeed()
                 && drive.stationaryCommand() && !gamepad1.a && wheels.wheelsStopped()
                 && heading.settledForShot();
         boolean feeding = profile == TeleOpProfile.LEGACY_POWER
                 ? shooter.feed(request)
                 : commandFeeder(shooter, request, assisted, shotLock, target, still, System.nanoTime());
-        if (intake != null) {
+        if (intake != null && !intakeFault) {
             commandIntake(intake, profile, intakeOnly, intakeAndFeed, feeding);
             telemetry.addData("Intake commanded power", "%.2f", intake.getCommandedPower());
         }
@@ -170,7 +178,7 @@ abstract class BaseTeleOp extends OpMode {
             shooter.show(telemetry);
 
             long logNow = System.nanoTime();
-            boolean ready = shooter.gate.ready;
+            boolean ready = shooter.readyToFeed();
 
             boolean changed =
                     request != lastFeedRequested
@@ -219,7 +227,7 @@ abstract class BaseTeleOp extends OpMode {
 
     static void commandIntake(IntakeSubsystem intake, TeleOpProfile profile, boolean intakeOnly,
                               boolean rt, boolean feeding) {
-        boolean rtIntake = profile == TeleOpProfile.COMPETITION ? feeding : rt;
+        boolean rtIntake = profile.shooterEnabled() ? feeding : rt;
         intake.update(intakeOnly || rtIntake ? 1.0 : 0.0, 0.0);
     }
 
@@ -227,10 +235,10 @@ abstract class BaseTeleOp extends OpMode {
                                  ShotLock lock, TargetObservation target, boolean still, long now) {
         boolean locked = false;
         if (lock != null) {
-            if (request && assisted && shooter.gate.ready) locked = lock.update(target, now, still);
+            if (request && assisted && shooter.readyToFeed()) locked = lock.update(target, now, still);
             else lock.reset();
         }
-        // Both paths pass through the same shared-shaft speed and fault interlock.
+        // Manual and assisted requests share the selected spin-up and fault checks.
         return shooter.feed(request && (!assisted || locked));
     }
 
@@ -245,11 +253,7 @@ abstract class BaseTeleOp extends OpMode {
         }
         telemetry.addData("Shooter/feeder", profile == TeleOpProfile.TEST
                 ? "DISABLED (0 power)"
-                : profile == TeleOpProfile.LEGACY_POWER
-                ? "LEGACY OPEN LOOP 95% - " + shooter.gate.fault
-                : ShooterSubsystem.approved()
-                ? (RobotConfig.Vision.TELEOP_FEED_VERIFIED ? "RT manual / LB+RT vision, both speed gated"
-                        : "RT speed gated / LB+RT locked") : "LOCKED - shaft control not validated");
+                : "LEGACY OPEN LOOP 95% - " + shooter.gate.fault);
     }
 
     @Override

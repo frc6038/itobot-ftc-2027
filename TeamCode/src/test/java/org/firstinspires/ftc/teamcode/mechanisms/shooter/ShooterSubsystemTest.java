@@ -14,7 +14,7 @@ import java.lang.reflect.Proxy;
 public class ShooterSubsystemTest {
     static final class Motor {
         double speed, power, amps = 1;
-        boolean failStop, failWrite, enabled = true, supportsCurrent = true;
+        boolean failStop, failWrite, overCurrent, enabled = true, supportsCurrent = true;
         int position, reads;
         DcMotorEx.RunMode mode = RUN_WITHOUT_ENCODER;
         DcMotorEx.ZeroPowerBehavior behavior = BRAKE;
@@ -28,6 +28,8 @@ public class ShooterSubsystemTest {
                                 switch (method.getName()) {
                                     case "getMode":
                                         return mode;
+                                    case "isOverCurrent":
+                                        return overCurrent;
                                     case "isMotorEnabled":
                                         return enabled;
                                     case "getCurrent":
@@ -357,6 +359,41 @@ public class ShooterSubsystemTest {
         rig.shooter.stop();
         rig.assertStopped();
         assertFalse(rig.shooter.feed(true));
+    }
+
+    @Test public void legacyAutoUsesTimedNinetyPercentWithoutShaftFeedback() {
+        Rig rig = new Rig(false, false, Double.NaN, Double.NaN);
+        rig.shooter.startLegacyAuto();
+        rig.sample(2499, Double.NaN);
+        assertFalse(rig.shooter.readyToFeed());
+        assertFalse(rig.shooter.feed(true));
+        rig.sample(2500, Double.NaN);
+        assertTrue(rig.shooter.readyToFeed());
+        assertTrue(rig.shooter.feed(true));
+        assertEquals(.90, rig.l.power, 0);
+        assertEquals(.90, rig.r.power, 0);
+        assertEquals(0, rig.r.reads);
+        assertTrue(rig.shooter.autoStatus().contains("feeder=1.0"));
+        rig.shooter.stop();
+        rig.assertStopped();
+        assertFalse(rig.shooter.readyToFeed());
+    }
+
+    @Test public void legacyOverCurrentCutsPowerAndCannotRearm() {
+        for (int i = 0; i < 3; i++) {
+            Rig rig = Rig.configured();
+            rig.shooter.startLegacyAuto();
+            rig.sample(2500, 0);
+            assertTrue(rig.shooter.feed(true));
+            Motor motor = new Motor[]{rig.l, rig.r, rig.f}[i];
+            motor.overCurrent = true;
+            rig.shooter.update();
+            rig.assertStopped();
+            assertTrue(rig.shooter.gate.fault.contains("overcurrent"));
+            motor.overCurrent = false;
+            rig.shooter.startLegacyTeleOp();
+            rig.assertStopped();
+        }
     }
 
     @Test

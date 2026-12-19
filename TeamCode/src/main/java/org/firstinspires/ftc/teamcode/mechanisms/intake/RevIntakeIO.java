@@ -24,7 +24,8 @@ public final class RevIntakeIO implements IntakeIO {
     }
 
     public boolean channelReady() {
-        return motor.isMotorEnabled() && motor.getMode() == DcMotor.RunMode.RUN_WITHOUT_ENCODER;
+        return motor.isMotorEnabled() && !motor.isOverCurrent()
+                && motor.getMode() == DcMotor.RunMode.RUN_WITHOUT_ENCODER;
     }
 
     @Override

@@ -295,6 +295,14 @@ public class SafeMissionTest {
 
     @Test public void regulatedScoringWithVisionTurnAndShutdownBeforePark() {
         assertTrue(ShooterSubsystem.approved());
+        scoreAndPark(false);
+    }
+
+    @Test public void legacyAutoAlignsFeedsAndStopsBeforeParkWithoutVelocity() {
+        scoreAndPark(true);
+    }
+
+    private void scoreAndPark(boolean legacy) {
         Run run = new Run(.265 / 387.75);
         ShooterSubsystemTest.Rig rig = ShooterSubsystemTest.Rig.configured();
         double[] power = {0};
@@ -308,11 +316,12 @@ public class SafeMissionTest {
             stages.add(run.m.stage);
             if (run.m.prepareShooter(run.now) && !spinning) {
                 assertEquals(REAR_TURN, run.m.stage);
-                rig.shooter.startSafeAuto();
+                if (legacy) rig.shooter.startLegacyAuto();
+                else rig.shooter.startSafeAuto();
                 spinning = true;
             }
             if (spinning) {
-                rig.sample(ms += 20, 3400);
+                rig.sample(ms += 20, legacy ? 0 : 3400);
                 if (ms >= 60) rig.assertSpinning();
             }
             if (run.m.stage == AIM) {
@@ -321,7 +330,7 @@ public class SafeMissionTest {
                 run.x = -Math.sin(error);
                 run.y = Math.cos(error) - .12;
             }
-            run.ready = rig.shooter.gate.ready;
+            run.ready = rig.shooter.readyToFeed();
             run.fault = rig.shooter.gate.fault;
             run.step();
             if (run.m.stage == AIM && run.m.output.frontLeft != 0) turned = true;
@@ -331,6 +340,7 @@ public class SafeMissionTest {
             }
             if (spinning) assertTrue(SafeAuto.commandFeed(rig.shooter, intake, run.m.feed));
             if (run.m.feed) {
+                if (legacy) assertTrue(ms >= 2500);
                 feedSteps++;
                 assertTrue(turned);
                 assertEquals(1, run.m.vision.corrected.rangeMeters, 1e-6);

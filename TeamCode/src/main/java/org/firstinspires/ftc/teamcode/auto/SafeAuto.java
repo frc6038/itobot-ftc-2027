@@ -61,7 +61,7 @@ public final class SafeAuto extends OpMode {
             intake = new IntakeSubsystem(intakeIO, Intake.INTAKE_POWER,
                     Intake.OUTTAKE_POWER, Intake.TRIGGER_DEADBAND);
             shooter = new ShooterSubsystem(hardwareMap, false);
-            if (!Intake.ENABLED || !ShooterSubsystem.approved()) scoringFault = "Scoring hardware disabled";
+            if (!Intake.ENABLED) scoringFault = "Scoring hardware disabled";
         } catch (RuntimeException e) {
             scoringFault = "Scoring init: " + e;
             stopScoring();
@@ -94,7 +94,7 @@ public final class SafeAuto extends OpMode {
         telemetry.addData("AUTO / preload", SafeMission.PRELOAD);
         telemetry.addData("Camera", live ? "RED SCORING camera ready" : stream.done() ? stream.reason : "Opening");
         telemetry.addLine(stream.done() ? "Camera unavailable. PARK only."
-                : scoringFault.isEmpty() ? "Automatic scoring" : "PARK only. " + scoringFault);
+                : scoringFault.isEmpty() ? "Automatic scoring / open loop 90%" : "PARK only. " + scoringFault);
         telemetry.addLine("READY - START. B abort.");
     }
 
@@ -156,17 +156,15 @@ public final class SafeAuto extends OpMode {
         if (live && scoringFault.isEmpty() && mission.prepareShooter(now)) {
             try {
                 if (!intakeIO.channelReady()) {
-                    scoringFault = "Intake disabled or wrong mode";
+                    scoringFault = "Intake channel or overcurrent fault";
                 } else {
                     if (!spinning) {
                         spinning = true;
-                        shooter.startSafeAuto();
+                        shooter.startLegacyAuto();
                         mission.shooterStarted(System.nanoTime());
                     }
                     shooter.update();
                     scoringFault = shooter.gate.fault;
-                    if (scoringFault.isEmpty() && !shooter.reachedSpeed() && mission.spinTimedOut(now))
-                        scoringFault = "Shaft startup timeout";
                 }
             } catch (RuntimeException e) {
                 scoringFault = "Shooter I/O: " + e;
@@ -176,7 +174,7 @@ public final class SafeAuto extends OpMode {
             stopScoring();
             session.offer("scoringFaultMs=" + mission.elapsed(now) + mechanismStatus() + " reason=" + scoringFault);
         }
-        mission.step(now, ticks, yaw, raw, spinning && shooter.gate.ready, scoringFault);
+        mission.step(now, ticks, yaw, raw, spinning && shooter.readyToFeed(), scoringFault);
         if (mission.stage == AIM && !scoringFault.isEmpty()) mission.skipScoring(scoringFault);
         if (mission.done()) { finish(null); return; }
         if (spinning && (!live || !mission.prepareShooter(now))) {
@@ -232,7 +230,7 @@ public final class SafeAuto extends OpMode {
                 + " frontCommonTicks=" + r.frontCommonTicks
                 + " direction=" + r.direction + " scrubSpreadM=" + r.scrubSpreadM
                 + " scoringFault=" + scoringFault + " spinning=" + spinning + mechanismStatus()
-                + " ready=" + (spinning && shooter.gate.ready) + " feed=" + mission.feed
+                + " ready=" + (spinning && shooter.readyToFeed()) + " feed=" + mission.feed
                 + " attempts=" + mission.attempts + mission.straightStatus() + " reason=" + mission.reason);
         if (now - report >= 200_000_000L) {
             report = now;

@@ -42,6 +42,9 @@ public final class RobotConfig {
         public static final String LEFT_NAME = "shooterLeft";
         public static final String RIGHT_NAME = "shooterRight";
         public static final String FEEDER_NAME = "feeder";
+        public static final double TELEOP_POWER = .95;
+        public static final double AUTO_POWER = .90;
+        public static final long LEGACY_SPINUP_MS = 2500;
         // Common shaft. Only the right encoder supplies feedback. No competition defaults.
         public static final double SHARED_TARGET_TPS = 3400.0;
         public static final double RIGHT_TICKS_PER_FLYWHEEL_REV = Double.NaN; // Display only.
