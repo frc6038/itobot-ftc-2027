@@ -45,7 +45,7 @@ public class CompetitionDryRunTest {
             WheelSpeeds w = cross.step(now, new int[]{left, (int)Math.round(r), left},
                     Math.atan2(Math.sin(yaw), Math.cos(yaw)), raw, !held, held, false);
             AutoDrive.check(w);
-            assertTrue(Math.abs(w.frontLeft) <= .90 && Math.abs(w.frontRight) <= .90);
+            assertTrue(Math.abs(w.frontLeft) <= 1.0 && Math.abs(w.frontRight) <= 1.0);
             if (moving) {
                 dl += Math.max(-1, Math.min(1, w.frontLeft * 20 - dl));
                 dr += Math.max(-1, Math.min(1, w.frontRight * 20 - dr));

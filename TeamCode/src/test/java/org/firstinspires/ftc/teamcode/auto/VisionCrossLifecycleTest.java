@@ -239,7 +239,7 @@ public class VisionCrossLifecycleTest {
             double angle = sign * .11;
             for (int i = 0; i < 52; i++) f.see(1, angle);
             assertTrue(f.cross.output.frontRight * sign > .60);
-            assertTrue(Math.abs(f.cross.output.frontRight) <= .90);
+            assertEquals(1, Math.abs(f.cross.output.frontRight), 0);
             for (int i = 1; i <= 9; i++) {
                 f.l -= sign * 5;
                 f.r += sign * 5;
@@ -315,8 +315,8 @@ public class VisionCrossLifecycleTest {
         boolean boosted = false;
         for (int i = 0; i < 50 && !f.cross.done(); i++) {
             WheelSpeeds w = f.see(1, .22);
-            boosted |= w.frontRight > .55;
-            assertTrue(w.frontRight <= .68);
+            boosted |= w.frontRight == 1.0;
+            assertTrue(w.frontRight <= 1.0);
         }
         assertTrue(boosted);
         assertEquals(VisionCross.State.ABORT, f.cross.state);

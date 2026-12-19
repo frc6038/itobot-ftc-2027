@@ -7,6 +7,7 @@ import org.firstinspires.ftc.teamcode.math.AngleMath;
 
 /** Single-use, relative diagnostic motion. Positive yaw is counterclockwise. */
 abstract class MotionPrimitive {
+    static final double MAX_POWER = 1.0;
     private final int[] prior = new int[3];
     final int[] travel = new int[3], checkpoint = new int[3];
     private long last;
@@ -92,6 +93,11 @@ abstract class MotionPrimitive {
 
     static final class Straight extends MotionPrimitive {
         static final int TARGET = 400;
+        // 19 Dec odometry: fastest complete coast trace starts at 1200 ticks/s, lower
+        // observed equivalent deceleration 2237 ticks/s². Retain the 1700 margin.
+        static final double CRUISE_TPS = 1200, DECEL = 1700;
+        private static final double OBSERVED_PEAK_CENTER_TPS = 1675;
+        private double power, approachSpeed;
         private final DryRoute path;
 
         Straight() { this(null); }
@@ -101,7 +107,8 @@ abstract class MotionPrimitive {
         WheelSpeeds control(long now, double dt) {
             double old = position;
             position = forwardTicks(travel[0], travel[1], travel[2]);
-            speed += dt / (.07 + dt) * ((position - old) / dt - speed);
+            double measured = (position - old) / dt;
+            speed += dt / (.07 + dt) * (measured - speed);
             double remaining = path == null ? TARGET - sign * position : path.remainingTicks();
             if (path != null && (position > 5100 || !braking && remaining > 40
                     && Math.abs(path.steering) > Math.toRadians(10))) return end("Path heading/travel limit");
@@ -118,7 +125,12 @@ abstract class MotionPrimitive {
                 checkTime = now;
             }
             double v = Math.max(0, sign * speed);
-            double brakeDistance = v * v / (2 * 1700) + .05 * v;
+            // Use the faster estimate on acceleration. Allow at least one control
+            // interval before braking takes effect, including on a delayed sample.
+            double lead = Math.max(.05, dt);
+            approachSpeed += dt / (.025 + dt) * (sign * measured - approachSpeed);
+            double approach = Math.max(v, approachSpeed);
+            double brakeDistance = approach * approach / (2 * DECEL) + lead * approach;
             if (!braking && remaining <= Math.max(4, brakeDistance)) {
                 braking = true;
                 stillSince = now;
@@ -129,24 +141,30 @@ abstract class MotionPrimitive {
                     return settle(Math.abs(remaining) <= 40 && (path != null || Math.abs(turn) <= Math.toRadians(3)));
                 return WheelSpeeds.STOP;
             }
-            double ramp = (now - start) * 1e-9 * .75;
-            double power = Math.min(ramp, Math.min(.30, .18 + remaining * .001));
+            // Aim below the stopping envelope. Torque follows measured speed error
+            // in either direction, with extra breakaway effort only away from the end.
+            double desired = Math.min(CRUISE_TPS, Math.sqrt(DECEL * (remaining - lead * approach)));
+            double effort = desired / OBSERVED_PEAK_CENTER_TPS + .6 * (desired - v) / CRUISE_TPS;
+            effort = Math.max(.15, effort) + .001 * Math.max(0, 250 - v);
+            if (v < 40 && remaining > 120) effort = MAX_POWER;
+            double ramp = now == start ? 0 : power + 2.2 * Math.min(dt, .04);
+            power = Math.min(ramp, Math.min(MAX_POWER, effort));
             double headingError = path == null ? turn : remaining <= 40 ? 0 : -path.steering;
             double correction = Math.max(-.05, Math.min(.05, .7 * headingError));
             correction = Math.copySign(Math.min(Math.abs(correction), power / 3), correction);
-            return AutoDrive.mix(sign * Math.min(power, .30 - Math.abs(correction)), correction);
+            return AutoDrive.mix(sign * Math.min(power, MAX_POWER - Math.abs(correction)), correction);
         }
     }
 
     static final class Turn extends MotionPrimitive {
-        static final double TURN_MAX_POWER = .90;
+        static final double TURN_MAX_POWER = MAX_POWER;
         private static final long STARTUP_TIMEOUT_NS = 1_500_000_000L;
         private static final long RESPONSE_NS = 550_000_000L;
         final double angle;
         private final boolean vision;
         private boolean visualStop;
         double demand;
-        private double checkpointYaw, power;
+        private double checkpointYaw, power, load;
         private boolean moving, watching, trimmed;
         private int trimSign;
         private static final double TOLERANCE = Math.toRadians(3);
@@ -237,6 +255,8 @@ abstract class MotionPrimitive {
                 }
                 if (yawResponse && missing < 0) {
                     moving = true;
+                    // No accumulated speed demand while the chassis was stuck.
+                    demand = Math.min(demand, Math.max(0, sign * angularRate));
                     checkpoint(now);
                 } else if (watching && now - checkTime >= RESPONSE_NS) {
                     return end(!yawResponse ? "No IMU turn response" : "Stall or reversed encoder " + missing);
@@ -303,26 +323,29 @@ abstract class MotionPrimitive {
             }
             double desired = Math.min(1.05, Math.sqrt(2 * 1.5 * remaining));
             demand += Math.max(-1.5 * dt, Math.min(1.8 * dt, desired - demand));
-            // Provisional friction compensation. Discard the startup boost on breakaway.
-            boolean breakaway = !moving && !wheelResponse && !yawResponse;
-            double boost = !breakaway ? 0 : Math.min(.40, .45 * (now - start) * 1e-9);
-            // Limit speed by stopping distance, but retain running torque at low speed.
-            double effort = moving ? .27 + .12 * demand + .20 * (demand - rate)
-                    : .20 + boost + .16 * demand + .22 * (demand - rate);
-            double cap = breakaway ? TURN_MAX_POWER : .55;
-            // A short visual target still needs static torque. Coast prediction below always wins.
-            if (!vision && ((breakaway && angle < .3) || remaining < .12)) cap = .48;
-            if (recovery == Recovery.BOOST) {
-                cap = !vision && remaining < .12 ? .55 : .68;
-                effort += .8 * (now - recoveryStart) * 1e-9;
+            // Ramp through static friction. Once motion is verified, immediately
+            // remove breakaway torque and track rate, even for short camera turns.
+            double effort = TURN_MAX_POWER;
+            double rise = power >= .5 ? 1.5 : 1;
+            if (moving || wheelResponse || yawResponse) {
+                rise = 1;
+                double error = demand - rate;
+                // Build load compensation only for sustained slow progress.
+                // Discard it on approach, rate recovery or a watchdog boost.
+                if (!moving || remaining < .3 || rate >= .7 * desired || recovery != Recovery.AVAILABLE)
+                    load = 0;
+                else load = Math.min(.6, load + dt * Math.max(0, error));
+                effort = .27 + .12 * demand + .20 * error + load;
+                if (recovery == Recovery.BOOST) {
+                    effort += 4 * (now - recoveryStart) * 1e-9;
+                    rise = 4;
+                }
             }
-            // Immediately shed excess torque on motion, including a return from recovery.
-            double overspeed = Math.max(0, forwardRate - desired);
-            cap = Math.max(0, cap - .60 * overspeed);
-            if (recovery == Recovery.USED) cap = Math.min(cap, Math.max(0, effort));
+            // Braking overrides all friction assistance. Never slew down through
+            // an obsolete high command after breakaway or a recovery response.
+            double cap = Math.max(0, TURN_MAX_POWER - .60 * Math.max(0, forwardRate - desired));
             if (remaining <= coast) cap = 0;
-            power += Math.max(-1.8 * dt, Math.min(dt, effort - power));
-            power = Math.max(0, Math.min(cap, Math.min(power, (now - start) * 1e-9)));
+            power = now == start ? 0 : Math.max(0, Math.min(cap, Math.min(effort, power + rise * dt)));
             return AutoDrive.mix(0, -sign * power);
         }
 

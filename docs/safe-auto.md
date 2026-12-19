@@ -13,6 +13,12 @@ P1’den nominal çıkış için durarak yapılan dönüşlerin mutlak toplamı 
 
 P2 geri yönü −25.245° ilk dönüşü kısaltır. Point2 ve PARK dahil en kısa nominal seçenek ileri/ileri. Yazılım gerçek çıkış yönüyle dört maliyeti kaydeder. Yalnız ileri/ileri prova edilir ve onaylanabilir. Görüş düzeltmesi sıralamayı değiştirse bile doğrulanmamış geri sürüşe geçilmez.
 
+## Sürüş gücü ve kayıtlar
+
+SAFE-AUTO-003 sürüş ve ortak IMU/görüş dönüşlerinde 1,0 normalize komuta izin verir. Bu değer motor torku ölçümü değildir. Hız hatası ve kalan mesafe komutu belirler. Tahmini frenleme, sınırlı son düzeltme ve duruş kontrolleri korunur. [19 Aralık hız ve fren kayıtları](straight-tick-test.md) önceki sürümlere aittir. Yeni ayarın fiziksel duruşu ve park süresi henüz doğrulanmadı. Kalıcı mesafe profili değişmez.
+
+USB üzerinden son başarısız SAFE AUTO hareket kaydını almak ve son satırını görmek için `./scripts/latest-auto.sh --failed-safe` çalıştırın. Son satırdaki ABORT nedenini ve hemen önceki evre, enkoder, yön ve güç kayıtlarını birlikte değerlendirin.
+
 ## Kurulum
 
 ```bash

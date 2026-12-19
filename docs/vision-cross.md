@@ -18,7 +18,7 @@ Bu tanılama yalnızca sürüş, IMU ve Webcam 1 kullanır. Atıcı, besleyici, 
 
 Hizalama, navigasyondaki IMU dönüş kontrolcüsünü kullanır. İlk düzeltmeden önce en az 80 ms, sonrakilerden önce 150 ms boyunca tutarlı yeni hedef ölçümleri gerekir. Her dönüş en fazla 22° ile sınırlıdır. Kamera hedefin geçildiğini veya ±2,5° içine girildiğini gösterirse motor komutu sıfırlanır. Yeni bir dönüş için en az 250 ms hareketsiz duruş, yeni kareler ve önceki düzeltmeye göre 1° üzerinde hata azalması gerekir. En çok üç dönüşe ve tek yön değişimine izin verilir. Kalıcı sıkışmada işlem iptal edilir.
 
-Kalkışta geçici güç üst sınırı 0,90'dır. Hareket algılanınca normal üst sınır 0,55'e düşer. Dönüş başına en fazla bir sürtünme desteği 320 ms ile sınırlıdır. Görüş aşamasının toplam süre ve tekerlek hareketi sınırları düzeltmeler arasında sıfırlanmaz.
+SAFE-AUTO-003 ile ortak IMU denetleyicisi kalkışta, yük altında ve sürtünme desteğinde 1,0 komuta kadar çıkabilir. Hareket algılanınca kalkış desteği kesilir. Duruş tahmini güç isteğine önceliklidir. Dönüş başına en fazla bir sürtünme desteği 320 ms ile sınırlıdır. Görüş aşamasının toplam süre ve tekerlek hareketi sınırları düzeltmeler arasında sıfırlanmaz.
 
 ## Koordinatlar ve gözlem
 

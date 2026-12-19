@@ -32,7 +32,7 @@ public class MotionSequenceLifecycleTest {
                         AngleMath.normalizeRadians(yaw), false, true, false);
                 assertEquals(completed, s.index);
                 AutoDrive.check(w);
-                double limit = s.leg().radians == 0 ? .30 : .90;
+                double limit = 1.0;
                 assertTrue(Math.max(Math.abs(w.frontLeft), Math.abs(w.frontRight)) <= limit);
                 if (s.motion.settled) {
                     assertSame(WheelSpeeds.STOP, w);
@@ -77,9 +77,9 @@ public class MotionSequenceLifecycleTest {
         for (int i = 18; i <= 71; i++) {
             w = s.step(i * DT, new int[3], 3.12, false, true, false);
             peak = Math.max(peak, w.frontRight);
-            assertTrue(w.frontRight <= .90);
+            assertTrue(w.frontRight <= 1.0);
         }
-        assertEquals(.90, peak, 0);
+        assertEquals(1.0, peak, 0);
         assertSame(WheelSpeeds.STOP, w);
         assertTrue(s.done && !s.motion.settled);
         assertEquals("No IMU turn response", s.motion.state);
@@ -147,11 +147,11 @@ public class MotionSequenceLifecycleTest {
             WheelSpeeds w = s.step(i * DT, ticks, yaw, false, true, false);
             AutoDrive.check(w);
             assertEquals(-w.frontLeft, w.frontRight, 0);
-            assertTrue(w.frontRight >= previous && w.frontRight - previous <= .020001);
+            assertTrue(w.frontRight >= previous && w.frontRight - previous <= .030001);
             previous = w.frontRight;
         }
         assertFalse(s.done);
-        assertEquals(.80, previous, 1e-6);
+        assertEquals(.95, previous, 1e-6);
         assertEquals("CHECKING", ((MotionPrimitive.Turn) s.motion).watchdog());
         return s;
     }
@@ -196,15 +196,17 @@ public class MotionSequenceLifecycleTest {
     }
 
     @Test
-    public void independentStartupDeadlineEvenWhenTargetCapPreventsWatchdogThreshold() {
+    public void shortTurnCanBreakAwayAtFullPowerButStillTimesOut() {
         MotionPrimitive.Turn turn = new MotionPrimitive.Turn(.25);
         for (int i = 0; i < 16; i++) turn.step(i*DT, new int[3], 0, 0);
+        double peak = 0;
         for (int i = 16; i <= 91; i++) {
             WheelSpeeds w = turn.step(i*DT, new int[3], 0, 1);
-            assertTrue(Math.abs(w.frontLeft) < .50);
+            peak = Math.max(peak, Math.abs(w.frontLeft));
         }
         assertTrue(turn.done);
-        assertEquals("Turn startup timeout", turn.state);
+        assertEquals(1, peak, 0);
+        assertEquals("No IMU turn response", turn.state);
     }
 
     @Test
@@ -248,7 +250,7 @@ public class MotionSequenceLifecycleTest {
             now += DT;
             AutoDrive.check(output);
             assertEquals(-output.frontLeft, output.frontRight, 0);
-            assertTrue(Math.abs(output.frontLeft) <= .90);
+            assertTrue(Math.abs(output.frontLeft) <= 1.0);
         }
     }
 
@@ -259,7 +261,7 @@ public class MotionSequenceLifecycleTest {
         assertTrue(initial > .3515);
         for (int i = 0; i < 6; i++) trace.sample(1.39553, 931, 382);
         assertTrue(trace.output.frontRight > initial);
-        assertTrue(trace.output.frontRight <= .68);
+        assertTrue(trace.output.frontRight <= 1.0);
         trace.sample(1.40753, 939, 385);
         assertEquals(MotionPrimitive.Turn.Recovery.USED, trace.turn.recovery);
         assertTrue(trace.output.frontRight < initial);
@@ -275,7 +277,12 @@ public class MotionSequenceLifecycleTest {
     @Test
     public void persistentFrictionStopsAndCannotRearm() {
         FrictionTrace trace = new FrictionTrace();
-        for (int i = 0; i < 17; i++) trace.sample(1.39553, 931, 382);
+        double peak = 0;
+        for (int i = 0; i < 17; i++) {
+            trace.sample(1.39553, 931, 382);
+            peak = Math.max(peak, trace.output.frontRight);
+        }
+        assertEquals(1, peak, 0);
         assertTrue(trace.s.done && !trace.turn.settled);
         assertSame(WheelSpeeds.STOP, trace.output);
         trace.sample(1.41, 941, 386);
@@ -306,5 +313,22 @@ public class MotionSequenceLifecycleTest {
         }
         assertTrue(trace.s.done && !trace.turn.settled);
         assertEquals("No IMU turn response", trace.turn.state);
+    }
+
+    @Test public void slowRunningPivotBuildsFullTorqueThenShedsItOnAcceleration() {
+        MotionSequence s = armed(MotionSequence.Scenario.LEFT_180);
+        WheelSpeeds w = WheelSpeeds.STOP;
+        for (int i = 1; i <= 100; i++) {
+            w = s.step((16+i)*DT, new int[]{-2*i,2*i,-2*i}, 3.12 + .004*i, false, true, false);
+            AutoDrive.check(w);
+        }
+        assertEquals("RUNNING", ((MotionPrimitive.Turn)s.motion).watchdog());
+        assertEquals(1, w.frontRight, 0);
+        for (int i = 1; i <= 6; i++) {
+            int n = 200 + 18*i;
+            w = s.step((116+i)*DT, new int[]{-n,n,-n}, 3.52 + .035*i, false, true, false);
+        }
+        assertFalse(s.done);
+        assertTrue(w.frontRight < .5);
     }
 }

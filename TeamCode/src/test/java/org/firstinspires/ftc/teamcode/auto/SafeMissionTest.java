@@ -62,6 +62,7 @@ public class SafeMissionTest {
     static class Run {
         long now = 1_000_000_000L;
         double l, r, dl, dr, yaw;
+        double ticksPerStep = 20, slewPerStep = 1;
         final SafeMission m;
         String id = "RED SCORING", fault = "";
         boolean ready = true;
@@ -88,8 +89,8 @@ public class SafeMissionTest {
                 assertTrue(ready);
                 assertEquals("RED SCORING", id);
             }
-            dl += Math.max(-1, Math.min(1, w.frontLeft * 20 - dl));
-            dr += Math.max(-1, Math.min(1, w.frontRight * 20 - dr));
+            dl += Math.max(-slewPerStep, Math.min(slewPerStep, w.frontLeft * ticksPerStep - dl));
+            dr += Math.max(-slewPerStep, Math.min(slewPerStep, w.frontRight * ticksPerStep - dr));
             l += dl;
             r += dr;
             yaw += (dr - dl) / 1020;
@@ -121,6 +122,16 @@ public class SafeMissionTest {
         accept.until(COMPLETE);
         assertEquals(1, accept.m.route.path);
         assertEquals(2, accept.m.pulses);
+    }
+
+    @Test public void routeSettlesWithHigherWheelSpeedAndBothCoastEstimates() {
+        // Plant sensitivity test. No change to the robot's stored distance scale.
+        for (double decel : new double[]{2237, 2991}) {
+            Run run = new Run(DRIVE);
+            run.ticksPerStep = 1675 * .02;
+            run.slewPerStep = decel * .02 * .02;
+            run.parked();
+        }
     }
 
     @Test public void optionalFailuresParkWithoutFeed() {
