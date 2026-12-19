@@ -376,4 +376,39 @@ public class ShooterSubsystemTest {
         rig.assertStopped();
         assertFalse(rig.shooter.feed(true));
     }
+
+    @Test public void safeAutoStartupNeedsForwardCountAndSpeedAfterOneNearZeroSample() {
+        Rig rig = Rig.configured();
+        rig.shooter.startSafeAuto();
+        rig.ms = 50;
+        rig.r.position = -1;
+        rig.r.speed = -20;
+        rig.shooter.update();
+        assertTrue(rig.shooter.gate.fault.isEmpty());
+        assertFalse(rig.shooter.gate.responsive);
+        assertFalse(rig.shooter.feed(true));
+        assertEquals(0, rig.l.power, 0);
+        rig.sample(100, 200);
+        assertTrue(rig.shooter.gate.responsive);
+        rig.assertSpinning();
+        rig.sample(120, -20);
+        assertFalse(rig.shooter.gate.fault.isEmpty());
+        rig.assertStopped();
+    }
+
+    @Test public void safeAutoRejectsReverseStallInvalidAndOverSpeed() {
+        for (double speed : new double[]{-20, -200, Double.NaN, 0, 4000}) {
+            Rig rig = Rig.configured();
+            rig.shooter.startSafeAuto();
+            for (int ms = 50; ms <= 500 && rig.shooter.gate.fault.isEmpty(); ms += 50) {
+                rig.ms = ms;
+                rig.r.speed = speed;
+                if (speed < 0) rig.r.position--;
+                rig.shooter.update();
+                assertFalse(rig.shooter.feed(true));
+            }
+            assertFalse(rig.shooter.gate.fault.isEmpty());
+            rig.assertStopped();
+        }
+    }
 }

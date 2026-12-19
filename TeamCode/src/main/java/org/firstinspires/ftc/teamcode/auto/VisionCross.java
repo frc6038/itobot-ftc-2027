@@ -204,7 +204,7 @@ final class VisionCross {
         if (output.frontLeft * output.frontRight < 0
                 && Math.signum(output.frontLeft) * AngleMath.normalizeRadians(yaw - commandYaw) > .04)
             return abort("Wrong vision turn direction");
-        if ((!allowScrub || rotation == null) && Math.abs(pair) > 1500 * dt + 4) return abort("FL/RL mismatch");
+        if (!allowScrub && Math.abs(pair) > 1500 * dt + 4) return abort("FL/RL mismatch");
         if (route.dry != null) {
             route.dry.sample(ticks, heading);
             if (!route.dry.fault.isEmpty()) return abort(route.dry.fault);

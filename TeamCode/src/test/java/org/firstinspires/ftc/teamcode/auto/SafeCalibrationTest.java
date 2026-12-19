@@ -46,9 +46,8 @@ public class SafeCalibrationTest {
         assertEquals("100.log", fresh.source);
         assertEquals(c.scale, fresh.scale, 0);
         assertEquals("", fresh.reason);
-        assertFalse(new SafeMission(SafeMission.Mode.DRIVE, new SafeMission.Approval(),
-                0, false, fresh.scale, 1).done());
-        assertFalse(new SafeMission.Approval().veto(SafeMission.Mode.AUTO, 1, true).isEmpty());
+        assertFalse(new SafeMission(new SafeMission.Approval(), fresh.scale, 1).done());
+        assertFalse(new SafeMission.Approval().usable());
     }
 
     @Test public void neverSubstituteAnEarlierSuccess() throws Exception {

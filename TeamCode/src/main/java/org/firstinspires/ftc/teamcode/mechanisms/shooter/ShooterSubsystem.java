@@ -43,6 +43,9 @@ public final class ShooterSubsystem {
     private DcMotorEx coasting;
     private long lastSample, lastCurrent;
     private long legacyStarted;
+    private boolean safeStartup, startupJitter;
+    private long startupTime;
+    private int startupPosition;
     private static final double LEGACY_POWER = 0.95;
     private boolean feeding, requested;
     double battery = Double.NaN, leftAmps = Double.NaN, rightAmps = Double.NaN;
@@ -117,6 +120,15 @@ public final class ShooterSubsystem {
 
     public void start() {
         begin(Run.COMPETITION);
+    }
+
+    /** SAFE AUTO uses the same controller, with a longer first velocity sampling interval. */
+    public void startSafeAuto() {
+        start();
+        safeStartup = run == Run.COMPETITION;
+        startupJitter = false;
+        startupTime = lastSample;
+        startupPosition = ticks;
     }
 
     // Only ShooterTuning uses the non-competition runs. It cannot set arbitrary powers.
@@ -238,12 +250,27 @@ public final class ShooterSubsystem {
                 trip("Feedback gap/clock");
                 return;
             }
-            if (now - lastSample < 15 || !readHardware(false)) return;
+            // At 20 ticks/s a 15 ms sample can contain no whole tick. Use the
+            // observed TeleOp sampling interval until forward motion is established.
+            if (now - lastSample < (safeStartup ? 50 : 15) || !readHardware(false)) return;
             double speed = right.getVelocity();
+            int previous = ticks;
             ticks = right.getCurrentPosition();
             now = clock.getAsLong();
+            if (safeStartup && !gate.responsive && !startupJitter && now - startupTime < MAX_SAMPLE_GAP_MS
+                    && Double.isFinite(speed) && Math.abs(speed) <= 20
+                    && Math.abs((long)(ticks - startupPosition)) <= 1
+                    && (speed < 0 || ticks - previous < 0)) {
+                // One near-rest sample may straddle a count boundary. Do not
+                // advance the position reference, startup deadline or power ramp.
+                startupJitter = true;
+                setSharedPower(0);
+                return;
+            }
             gate.sample(now, speed, ticks);
+            if (gate.responsive && speed >= 100) safeStartup = false;
             if (!gate.fault.isEmpty()) {
+                if (safeStartup) gate.fail(gate.fault + " tps=" + speed + " delta=" + (ticks - previous));
                 stop();
                 return;
             }
@@ -374,6 +401,7 @@ public final class ShooterSubsystem {
 
     public void stop() {
         run = Run.OFF;
+        safeStartup = false;
         requested = feeding = false;
         gate.stop();
         controller.reset();

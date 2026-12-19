@@ -47,8 +47,7 @@ public class StraightRecoveryTest {
                 int[] enc = {Integer.parseInt(v[1]), Integer.parseInt(v[2]), Integer.parseInt(v[3])};
                 double angle = Double.parseDouble(v[4]);
                 if (mission == null) {
-                    mission = new SafeMission(SafeMission.Mode.DRIVE, new SafeMission.Approval(),
-                            0, false, SCALE, time - (1710 + delayMs) * 1_000_000L);
+                    mission = new SafeMission(new SafeMission.Approval(), SCALE, time - (1710 + delayMs) * 1_000_000L);
                 } else {
                     int[] mid = new int[3];
                     for (int j = 0; j < 3; j++)
@@ -178,7 +177,7 @@ public class StraightRecoveryTest {
 
     @Test public void point2AndParkKeepTheirOwnLegEndpoints() {
         for (SafeMission.Stage leg : new SafeMission.Stage[]{P2, PARK}) {
-            SafeMissionTest.Run run = new SafeMissionTest.Run(SafeMission.Mode.DRIVE);
+            SafeMissionTest.Run run = new SafeMissionTest.Run(new SafeMission.Approval(), .0008);
             run.until(leg);
             // Simulate a fast approach and abrupt loss of coast at first brake.
             while (run.m.stage == leg && run.m.route.remainingTicks() > 350) run.step();
