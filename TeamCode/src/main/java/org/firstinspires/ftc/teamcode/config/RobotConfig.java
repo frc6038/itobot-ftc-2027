@@ -85,9 +85,9 @@ public final class RobotConfig {
     public static final class Imu {
         public static final String NAME = "imu";
         public static final RevHubOrientationOnRobot.LogoFacingDirection LOGO_DIRECTION =
-                RevHubOrientationOnRobot.LogoFacingDirection.UP;
+                RevHubOrientationOnRobot.LogoFacingDirection.DOWN;
         public static final RevHubOrientationOnRobot.UsbFacingDirection USB_DIRECTION =
-                RevHubOrientationOnRobot.UsbFacingDirection.FORWARD;
+                RevHubOrientationOnRobot.UsbFacingDirection.RIGHT;
     }
 
     public static final class Heading {
