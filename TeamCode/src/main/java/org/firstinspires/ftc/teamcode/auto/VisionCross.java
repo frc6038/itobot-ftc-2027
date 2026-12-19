@@ -34,7 +34,12 @@ final class VisionCross {
     private long start, acquiredAfter, last, stillSince, lastFrame, checkTime;
     final int[] visionTravel = new int[3];
     private double yaw, commandYaw, headingTravel, stillYaw, yawRate;
-    private int corrections;
+    private int corrections, turns, previousDirection;
+    private boolean reversed;
+    private double candidateBearing, previousMagnitude;
+    private long candidateFrame;
+    private long settledAt;
+    MotionPrimitive.Turn rotation;
     private TargetObservation anchor = TargetObservation.NONE;
     private int frames;
 
@@ -189,20 +194,22 @@ final class VisionCross {
         double bearing = corrected.bearingRadians;
         double rangeError = desiredRange == 0 ? 0 : corrected.rangeMeters - desiredRange;
         if (Math.abs(rangeError) > .4) return abort("Outside range approach limit");
+        if (lastFrame <= settledAt) return output = WheelSpeeds.STOP;
         boolean rotate = Math.abs(bearing) > Vision.AIM_TOLERANCE_RADIANS;
-        boolean translate = !rotate && Math.abs(rangeError) > .05;
-        if (rotate || translate) {
+        if (!rotate) candidateFrame = 0;
+        if (rotation != null || rotate) {
             state = State.ALIGN_HEADING;
             frames = 0;
-            // Reserve torque for breakaway. Reduce effort once the IMU sees rotation.
-            double effort = Math.max(.18, .46 - .35 * Math.abs(yawRate));
-            double turn = rotate ? -Math.copySign(effort, bearing) : 0;
+            return output = align(now, ticks, bearing, fresh);
+        }
+        if (Math.abs(rangeError) > .05) {
+            state = State.ALIGN_HEADING;
+            frames = 0;
             // Rear view: a positive range error requires reverse drive. Reject side-facing geometry.
             double axis = frame == Frame.SHOOTER ? shooter.yaw : 0;
-            if (translate && Math.cos(axis + bearing) < .5) return abort("Unsafe rear approach angle");
-            double forward = translate ? -Math.copySign(Math.min(.26, .17 + .4 * Math.abs(rangeError)), rangeError) : 0;
-            if (Math.signum(output.frontLeft) != Math.signum(forward + turn)
-                    || Math.signum(output.frontRight) != Math.signum(forward - turn)) {
+            if (Math.cos(axis + bearing) < .5) return abort("Unsafe rear approach angle");
+            double forward = -Math.copySign(Math.min(.26, .17 + .4 * Math.abs(rangeError)), rangeError);
+            if (Math.signum(output.frontLeft) != Math.signum(forward)) {
                 if (output != WheelSpeeds.STOP) {
                     stillSince = now;
                     return output = WheelSpeeds.STOP;
@@ -214,17 +221,13 @@ final class VisionCross {
             }
             if (now - checkTime >= 600_000_000L) {
                 for (int i = 0; i < 3; i++) {
-                    double power = i == 1 ? output.frontRight : output.frontLeft;
-                    if (Math.signum(power) * (ticks[i] - check[i]) < 2)
+                    if (Math.signum(forward) * (ticks[i] - check[i]) < 2)
                         return abort("Stall or reversed encoder " + i);
                 }
-                if (rotate && -Math.signum(turn) * AngleMath.normalizeRadians(yaw - commandYaw) < .01)
-                    return abort("Missing turn response");
                 checkpoint(now, ticks);
             }
             double ramp = Math.abs(output.frontLeft) + dt;
-            double factor = Math.min(1, ramp / Math.abs(forward + turn));
-            return output = AutoDrive.mix(forward * factor, turn * factor);
+            return output = AutoDrive.mix(Math.copySign(Math.min(ramp, Math.abs(forward)), forward), 0);
         }
 
         state = State.VERIFY_ALIGNMENT;
@@ -246,6 +249,49 @@ final class VisionCross {
             }
         }
         return output;
+    }
+
+    private WheelSpeeds align(long now, int[] ticks, double bearing, boolean fresh) {
+        if (rotation == null) {
+            if (output != WheelSpeeds.STOP) {
+                stillSince = now;
+                return WheelSpeeds.STOP;
+            }
+            if (!fresh || lastFrame <= stillSince) return WheelSpeeds.STOP;
+            // Temporal hysteresis: a lone out-of-band frame cannot arm a turn or a reversal.
+            if (candidateFrame <= stillSince || Math.abs(bearing - candidateBearing) > Math.toRadians(1)) {
+                candidateFrame = lastFrame;
+                candidateBearing = bearing;
+                return WheelSpeeds.STOP;
+            }
+            long confirmation = turns == 0 ? 80_000_000L : 150_000_000L;
+            if (lastFrame - candidateFrame < confirmation || now - stillSince < 150_000_000L)
+                return WheelSpeeds.STOP;
+            int direction = bearing > 0 ? 1 : -1;
+            if (++turns > 3 || ++corrections > 5) return abort("Vision correction limit");
+            if (previousDirection != 0 && Math.abs(bearing) >= previousMagnitude - Math.toRadians(1))
+                return abort("No vision alignment progress");
+            if (previousDirection != 0 && direction != previousDirection) {
+                if (reversed) return abort("Vision reversal limit");
+                reversed = true;
+            }
+            previousMagnitude = Math.abs(bearing);
+            previousDirection = direction;
+            candidateFrame = 0;
+            checkpoint(now, ticks);
+            rotation = MotionPrimitive.Turn.forVision(now, ticks, yaw, bearing);
+            return WheelSpeeds.STOP;
+        }
+        WheelSpeeds wheels = rotation.followBearing(now, ticks, yaw, bearing);
+        if (!rotation.done) return wheels;
+        if (!rotation.settled) return abort(rotation.state);
+        rotation = null;
+        settledAt = stillSince = now;
+        return WheelSpeeds.STOP;
+    }
+
+    String phase() {
+        return rotation != null ? rotation.state : route.motion.state;
     }
 
     private void checkpoint(long now, int[] ticks) {

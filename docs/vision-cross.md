@@ -14,6 +14,12 @@ Bu tanılama yalnızca sürüş, IMU ve Webcam 1 kullanır. Atıcı, besleyici, 
 4. Range 0 yalnızca yön hizalamasıdır. İstenirse seçilen referanstan yatay hedef mesafesini 50–300 cm arasında 5 cm adımlarla seçin. 40 cm üzerindeki başlangıç hatası iptal sebebidir. Önce yön düzeltilir. Hedef arkada uzaktaysa geri, fazla yakınsa ileri sürülür. Yanal komut yoktur.
 5. INIT ölçülerini kontrol edin. START sonrasında CAMERA_WAIT en fazla 6 saniye sürer. Motorlar sıfırda kalır. STREAMING durumunda pozitif FPS ve en az 300 ms boyunca üç farklı güncel kare gerekir. Etiketin bu aşamada görünmesi gerekmez. READY durumuna geçtikten sonra LB, RB ve A'yı bırakın. Ready görününce üçünü basılı tutun. Görüş aşamasında 3 saniye içinde yeni hedef alınmalıdır. Kilit sonrasında kayıp, yanlış kimlik, geçersiz veri veya 100 ms'den eski kare duruşa yol açar. Başarı için ±2,5° ve etkinse ±5 cm içinde, hareketsizken en az 150 ms'ye yayılan üç farklı kararlı kare gerekir. Görüş aşaması en fazla 8 saniye, toplam hareket 29 saniyedir.
 
+## Görüşle dönüş
+
+Hizalama, navigasyondaki IMU dönüş kontrolcüsünü kullanır. İlk düzeltmeden önce en az 80 ms, sonrakilerden önce 150 ms boyunca tutarlı yeni hedef ölçümleri gerekir. Her dönüş en fazla 22° ile sınırlıdır. Kamera hedefin geçildiğini veya ±2,5° içine girildiğini gösterirse motor komutu sıfırlanır. Yeni bir dönüş için en az 250 ms hareketsiz duruş, yeni kareler ve önceki düzeltmeye göre 1° üzerinde hata azalması gerekir. En çok üç dönüşe ve tek yön değişimine izin verilir. Kalıcı sıkışmada işlem iptal edilir.
+
+Kalkışta geçici güç üst sınırı 0,90'dır. Hareket algılanınca normal üst sınır 0,55'e düşer. Dönüş başına en fazla bir sürtünme desteği 320 ms ile sınırlıdır. Görüş aşamasının toplam süre ve tekerlek hareketi sınırları düzeltmeler arasında sıfırlanmaz.
+
 ## Koordinatlar ve gözlem
 
 RobotConfig.Vision tek montaj kaynağıdır. Yeni konum eksi önceki konum robot koordinatlarında (0, −0,12, +0,12) m. Dik, arkaya bakan ve açısı değişmemiş kamera varsayımıyla kamera ekseninde (0, +0,12, +0,12) m olur. Bu farkı INIT ekranına tekrar girmeyin.

@@ -194,7 +194,7 @@ public final class VisionCrossTest extends OpMode {
                 snapshot = new DriveSnapshot(hardwareMap, 3);
                 cross.route.motion.state = "Release LB+RB+A and wait still";
             }
-            String phase = cross.route.motion.state;
+            String phase = cross.phase();
             // No detection list reads on the navigation loop. The frame monitor remains active.
             long beforeRead = System.nanoTime();
             raw = cross.route.done ? read() : TargetObservation.NONE;
@@ -222,11 +222,11 @@ public final class VisionCrossTest extends OpMode {
                 finish("Front guard");
                 return;
             }
-            if (previous != cross.state || !phase.equals(cross.route.motion.state)
+            if (previous != cross.state || !phase.equals(cross.phase())
                     || now - report >= 100_000_000L) {
                 log(previous != cross.state ? "TRANSITION" : "SAMPLE");
                 telemetry.addData("State / waypoint", "%s %d %s", cross.state,
-                        cross.route.index + 1, cross.route.motion.state);
+                        cross.route.index + 1, cross.phase());
                 telemetry.addData("Camera / target", "%s %.1f FPS / %s", sdk, fps, cross.id);
                 if (cross.route.done) display();
             }
@@ -268,6 +268,15 @@ public final class VisionCrossTest extends OpMode {
                 capture == 0 ? Double.NaN : (report - capture) * 1e-6, loopMs, peakMs, readMs,
                 gamepad1.left_bumper, gamepad1.right_bumper, gamepad1.a, gamepad1.b,
                 held(), cross.route.active, requested.frontLeft, requested.frontRight);
+        MotionPrimitive.Turn correction = cross.rotation;
+        if (correction != null) {
+            timing += String.format(Locale.US,
+                    " visionPhase=%s visionTargetRad=%.5f visionTurnRad=%.5f rateRadS=%.4f"
+                            + " demandRadS=%.4f startup=%s recovery=%s",
+                    correction.state, correction.sign * correction.angle, correction.turn,
+                    correction.angularRate, correction.sign * correction.demand,
+                    correction.watchdog(), correction.recovery);
+        }
         RobotLog.ii(TAG, String.format(Locale.US,
                 "ns=%d event=%s state=%s leg=%d primitive=%s phase=%s ticks=%s turn=%.5f yaw=%.5f"
                 + " endpointError=%.5f visionTicks=%s expected=%s id=%s ageMs=%.1f coveragePct=%.1f raw=%s"

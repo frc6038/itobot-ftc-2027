@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.auto;
 
+import org.firstinspires.ftc.teamcode.config.RobotConfig.Vision;
 import org.firstinspires.ftc.teamcode.drive.AutoDrive;
 import org.firstinspires.ftc.teamcode.drive.WheelSpeeds;
 import org.firstinspires.ftc.teamcode.math.AngleMath;
@@ -58,15 +59,19 @@ abstract class MotionPrimitive {
             state = ready ? "Ready: hold LB+RB + up/down" : "Release controls and wait still";
             if (request == 0) return WheelSpeeds.STOP;
             if (!ready || Math.abs(request) != 1) return end("Invalid start");
-            sign = request;
-            start = checkTime = now;
-            state = "Drive";
+            begin(now, request);
         } else {
             if (request != sign) return end("Operator abort");
             turn += dh;
             angularRate += dt / (.07 + dt) * (dh / dt - angularRate);
         }
         return control(now, dt);
+    }
+
+    final void begin(long now, int direction) {
+        sign = direction;
+        start = checkTime = now;
+        state = "Drive";
     }
 
     final WheelSpeeds settle(boolean withinTolerance) {
@@ -122,6 +127,8 @@ abstract class MotionPrimitive {
         private static final long STARTUP_TIMEOUT_NS = 1_500_000_000L;
         private static final long RESPONSE_NS = 550_000_000L;
         final double angle;
+        private final boolean vision;
+        private boolean visualStop;
         double demand;
         private double checkpointYaw, power;
         private boolean moving, watching, trimmed;
@@ -140,6 +147,25 @@ abstract class MotionPrimitive {
         }
 
         Turn(double magnitudeRadians) {
+            this(magnitudeRadians, false);
+        }
+
+        /** Cross has already verified standstill and consistent fresh camera observations. */
+        static Turn forVision(long now, int[] ticks, double heading, double bearing) {
+            Turn result = new Turn(Math.min(Math.abs(bearing), Math.toRadians(22)), true);
+            result.step(now, ticks, heading, 0);
+            if (!result.done) result.begin(now, bearing > 0 ? 1 : -1);
+            return result;
+        }
+
+        WheelSpeeds followBearing(long now, int[] ticks, double heading, double bearing) {
+            // A frame may stop the IMU leg early, but cannot reverse it in flight.
+            visualStop = sign * bearing <= Vision.AIM_TOLERANCE_RADIANS;
+            return step(now, ticks, heading, sign);
+        }
+
+        private Turn(double magnitudeRadians, boolean vision) {
+            this.vision = vision;
             if (!(magnitudeRadians > 0 && magnitudeRadians <= Math.PI))
                 throw new IllegalArgumentException("Turn magnitude must be in (0, pi]");
             angle = magnitudeRadians;
@@ -209,7 +235,8 @@ abstract class MotionPrimitive {
             double rate = sign * angularRate;
             double forwardRate = Math.max(0, rate);
             double coast = .012 + .04 * forwardRate + forwardRate * forwardRate / 10;
-            if (!braking && remaining <= TOLERANCE && (remaining <= coast || rate < .10)) {
+            double stopBand = vision ? Math.toRadians(1.5) : TOLERANCE;
+            if (!braking && (visualStop || remaining <= stopBand && (remaining <= coast || rate < .10))) {
                 braking = true;
                 if (recovery == Recovery.BOOST) recovery = Recovery.USED;
                 stillSince = now;
@@ -219,6 +246,8 @@ abstract class MotionPrimitive {
                 demand = power = 0;
                 if (!moving) return end("Unverified turn response");
                 if (now - stillSince >= 250_000_000L && Math.abs(rate) < .05) {
+                    // Vision remeasures after standstill. Never run a blind trim against an old frame.
+                    if (vision) return settle(true);
                     if (Math.abs(remaining) <= TOLERANCE) return settle(true);
                     if (trimmed || Math.abs(remaining) > Math.toRadians(6)) return settle(false);
                     trimmed = true;
@@ -229,7 +258,7 @@ abstract class MotionPrimitive {
                 return WheelSpeeds.STOP;
             }
             if (moving && recovery == Recovery.AVAILABLE) {
-                if (remaining <= TOLERANCE || sign * turn < .07 || Math.abs(rate) >= .08) {
+                if (remaining <= stopBand || sign * turn < (vision ? .01 : .07) || Math.abs(rate) >= .08) {
                     slowSince = -1;
                 } else if (slowSince < 0) {
                     slowSince = now;
@@ -249,7 +278,7 @@ abstract class MotionPrimitive {
                     if (delta < -5) return end("Reversed encoder " + i);
                     if (delta >= 5) resumed = true;
                 }
-                if (resumed || remaining <= TOLERANCE) {
+                if (resumed || remaining <= stopBand) {
                     recovery = Recovery.USED;
                     state = "Drive";
                 } else if (now - recoveryStart >= RECOVERY_NS) {
@@ -265,10 +294,10 @@ abstract class MotionPrimitive {
             double effort = moving ? .27 + .12 * demand + .20 * (demand - rate)
                     : .20 + boost + .16 * demand + .22 * (demand - rate);
             double cap = breakaway ? TURN_MAX_POWER : .55;
-            if (breakaway && angle < .3) cap = .48;
-            if (remaining < .12) cap = .48;
+            // A short visual target still needs static torque. Coast prediction below always wins.
+            if (!vision && ((breakaway && angle < .3) || remaining < .12)) cap = .48;
             if (recovery == Recovery.BOOST) {
-                cap = remaining < .12 ? .55 : .68;
+                cap = !vision && remaining < .12 ? .55 : .68;
                 effort += .8 * (now - recoveryStart) * 1e-9;
             }
             // Immediately shed excess torque on motion, including a return from recovery.

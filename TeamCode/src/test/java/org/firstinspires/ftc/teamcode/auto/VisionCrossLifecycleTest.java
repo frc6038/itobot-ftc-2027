@@ -89,7 +89,7 @@ public class VisionCrossLifecycleTest {
     @Test
     public void correctedBearingSteersAndLossImmediatelyLatchesStop() {
         Fixture f = new Fixture(0, .15);
-        for (int i = 0; i < 14; i++) f.see(1, -.05);
+        for (int i = 0; i < 32; i++) f.see(1, -.05);
         assertTrue(f.cross.output.frontLeft < 0);
         assertEquals(-f.cross.output.frontLeft, f.cross.output.frontRight, 0);
         assertSame(WheelSpeeds.STOP, f.step(TargetObservation.NONE, false, true, false));
@@ -163,7 +163,7 @@ public class VisionCrossLifecycleTest {
     @Test
     public void turnThenApproachThenVerifyWithNewFrames() {
         Fixture f = new Fixture(1, .12);
-        for (int i = 0; i < 15; i++) f.see(1.15, 0);
+        for (int i = 0; i < 30; i++) f.see(1.15, 0);
         assertTrue(f.cross.output.frontRight > 0);
         for (int i = 1; i <= 12; i++) {
             f.l -= 5;
@@ -190,8 +190,8 @@ public class VisionCrossLifecycleTest {
         for (int i = 0; i < 155; i++) missing.step(TargetObservation.NONE, false, true, false);
         assertEquals("Acquisition timeout", missing.cross.reason);
         Fixture stalled = new Fixture(0, 0);
-        for (int i = 0; i < 48; i++) stalled.see(1, .1);
-        assertTrue(stalled.cross.reason.startsWith("Stall"));
+        for (int i = 0; i < 90; i++) stalled.see(1, .1);
+        assertEquals("No IMU turn response", stalled.cross.reason);
         assertSame(WheelSpeeds.STOP, stalled.cross.output);
     }
 
@@ -230,5 +230,138 @@ public class VisionCrossLifecycleTest {
         assertTrue(command < 0);
         double rearRangeAfterStep = 1.12 + command * .1;
         assertTrue(Math.abs(rearRangeAfterStep - 1) < .12);
+    }
+
+    @Test
+    public void smallVisionTurnBreaksStaticFrictionThenBrakesAndVerifies() {
+        for (int sign : new int[]{1, -1}) {
+            Fixture f = new Fixture(0, 0);
+            double angle = sign * .11;
+            for (int i = 0; i < 52; i++) f.see(1, angle);
+            assertTrue(f.cross.output.frontRight * sign > .60);
+            assertTrue(Math.abs(f.cross.output.frontRight) <= .90);
+            for (int i = 1; i <= 9; i++) {
+                f.l -= sign * 5;
+                f.r += sign * 5;
+                f.heading += sign * .012;
+                WheelSpeeds w = f.see(1, angle - sign * .012*i);
+                assertTrue(Math.abs(w.frontRight) <= .55);
+                if (i >= 6) assertSame(WheelSpeeds.STOP, w);
+            }
+            assertFalse(f.cross.done());
+            for (int i = 0; i < 40; i++) assertSame(WheelSpeeds.STOP, f.see(1, .002));
+            assertEquals(f.cross.reason, VisionCross.State.COMPLETE, f.cross.state);
+        }
+    }
+
+    @Test
+    public void overshootRequiresSettlingAndFreshFramesBeforeReversal() {
+        Fixture f = new Fixture(0, 0);
+        for (int i = 0; i < 43; i++) f.see(1, .16);
+        for (int i = 1; i <= 12; i++) {
+            f.l -= 10;
+            f.r += 10;
+            f.heading += .02;
+            WheelSpeeds w = f.see(1, .16 - .02*i);
+            assertTrue(w.frontRight >= 0);
+            if (i >= 6) assertSame(WheelSpeeds.STOP, w);
+        }
+        for (int i = 0; i < 20; i++) assertSame(WheelSpeeds.STOP, f.see(1, -.08));
+        for (int i = 0; i < 25; i++) f.see(1, -.08);
+        assertTrue(f.cross.reason, f.cross.output.frontRight < 0);
+        assertSame(WheelSpeeds.STOP, f.step(TargetObservation.NONE, false, true, false));
+        assertEquals("Target lost", f.cross.reason);
+    }
+
+    @Test
+    public void wrongDirectionOrFrozenEncoderEndsCorrection() {
+        for (boolean reversed : new boolean[]{true, false}) {
+            Fixture f = new Fixture(0, 0);
+            for (int i = 0; i < 42; i++) f.see(1, .30);
+            for (int i = 0; i < 33 && !f.cross.done(); i++) {
+                if (reversed) f.heading -= .02;
+                else {
+                    f.heading += .003;
+                    f.r += 2;
+                }
+                f.see(1, .30);
+            }
+            assertTrue(f.cross.reason, f.cross.done());
+            assertTrue(f.cross.reason, f.cross.reason.contains(reversed ? "direction" : "encoder"));
+            assertSame(WheelSpeeds.STOP, f.cross.output);
+        }
+    }
+
+    @Test
+    public void noisyToleranceBoundaryCannotTriggerRepeatedPulses() {
+        Fixture f = new Fixture(0, 0);
+        for (int i = 0; i < 60; i++) {
+            double degrees = i % 2 == 0 ? 2.6 : 2.4;
+            assertSame(WheelSpeeds.STOP, f.see(1, Math.toRadians(degrees)));
+        }
+        assertFalse(f.cross.done());
+    }
+
+    @Test
+    public void frictionRecoveryIsBoundedOnFrozenVisionTurn() {
+        Fixture f = new Fixture(0, 0);
+        for (int i = 0; i < 35; i++) f.see(1, .30);
+        for (int i = 1; i <= 8; i++) {
+            f.heading += .01;
+            f.r += 5;
+            f.l -= 5;
+            f.see(1, .30 - .01*i);
+        }
+        boolean boosted = false;
+        for (int i = 0; i < 50 && !f.cross.done(); i++) {
+            WheelSpeeds w = f.see(1, .22);
+            boosted |= w.frontRight > .55;
+            assertTrue(w.frontRight <= .68);
+        }
+        assertTrue(boosted);
+        assertEquals(VisionCross.State.ABORT, f.cross.state);
+        assertSame(WheelSpeeds.STOP, f.see(1, .22));
+    }
+
+    @Test
+    public void highPowerVisionTurnStillChecksTagIdentityAgeAndDeadman() {
+        for (int mode = 0; mode < 3; mode++) {
+            Fixture f = new Fixture(0, 0);
+            for (int i = 0; i < 48; i++) f.see(1, .14);
+            assertTrue(f.cross.output.frontRight > .6);
+            TargetObservation t = mode == 0 ? TargetObservation.camera("BLUE SCORING", 1, 0, 0,
+                    f.now, 90, 0, 1, 0, 0) : tag(f.now - (mode == 1 ? 120000000 : 0), 1, .14);
+            assertSame(WheelSpeeds.STOP, f.step(t, false, mode != 2, false));
+            assertEquals(VisionCross.State.ABORT, f.cross.state);
+            assertSame(WheelSpeeds.STOP, f.see(1, .14));
+        }
+    }
+
+    @Test
+    public void unchangedTagAfterImuTurnCannotStartAnotherPulse() {
+        Fixture f = new Fixture(0, 0);
+        for (int i = 0; i < 40; i++) f.see(1, .16);
+        for (int i = 1; i <= 16; i++) {
+            f.heading += .01;
+            f.l -= 5;
+            f.r += 5;
+            f.see(1, .16);
+        }
+        for (int i = 0; i < 45; i++) assertSame(WheelSpeeds.STOP, f.see(1, .16));
+        assertEquals("No vision alignment progress", f.cross.reason);
+    }
+
+    @Test
+    public void cumulativeWheelTravelLimitAppliesDuringSharedTurn() {
+        Fixture f = new Fixture(0, 0);
+        for (int i = 0; i < 25; i++) f.see(1, .35);
+        for (int i = 0; i < 26; i++) {
+            f.heading += .005;
+            f.l -= 20;
+            f.r += 20;
+            f.see(1, .35 - .005*i);
+        }
+        assertSame(WheelSpeeds.STOP, f.cross.output);
+        assertEquals("Vision encoder limit 0", f.cross.reason);
     }
 }
