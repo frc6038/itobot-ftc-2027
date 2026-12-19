@@ -54,6 +54,25 @@ public class OdometryTest {
     }
 
     @Test
+    public void threeEncoderSnapshotSurvivesFirstAndRepeatedLoops() {
+        int[] ticks = {11, -22, 33};
+        int[] prior = ticks.clone();
+        OdometryCalibration.updatePrior(ticks, prior);
+        for (int i = 0; i < 10; i++) {
+            ticks[0]++;
+            ticks[1]--;
+            ticks[2] += 2;
+            assertEquals(2, ticks[2] - prior[2]);
+            OdometryCalibration.updatePrior(ticks, prior);
+            assertArrayEquals(ticks, prior);
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> OdometryCalibration.updatePrior(new int[4], new int[4]));
+        assertThrows(IllegalArgumentException.class,
+                () -> OdometryCalibration.updatePrior(ticks, new int[2]));
+    }
+
+    @Test
     public void rawCalibrationChecksRequiredDirectionsOnly() {
         for (int i = 0; i < 3; i++) {
             for (int sign : new int[] {-1, 1}) {

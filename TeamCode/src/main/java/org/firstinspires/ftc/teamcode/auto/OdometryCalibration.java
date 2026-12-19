@@ -14,6 +14,7 @@ import java.util.Locale;
 /** Raw measurements are usable before wheel scale is known. No distance inferred from time. */
 @TeleOp(name = "ITOBOT: Odometry Calibration", group = "Diagnostics")
 public final class OdometryCalibration extends OpMode {
+    private static final Calibration.Layout LAYOUT = Calibration.Layout.THREE_WHEEL_IMU_RR_EXCLUDED;
     private final Calibration c = new Calibration();
     private RevMecanumDriveIO drive;
     private RevImuHeadingSource imu;
@@ -23,8 +24,8 @@ public final class OdometryCalibration extends OpMode {
     private double yaw, turn, voltage = Double.NaN;
     private int[] origin, prior, check;
     private DriveSnapshot snapshot;
-    private final long[] checkTime = new long[3];
-    private final double[] tps = new double[3];
+    private final long[] checkTime = new long[LAYOUT.count];
+    private final double[] tps = new double[LAYOUT.count];
     private final Trials trials = new Trials();
     private boolean initialized;
     private int currentMotor;
@@ -36,6 +37,13 @@ public final class OdometryCalibration extends OpMode {
 
     public void init() {
         drive = new RevMecanumDriveIO(hardwareMap);
+        if (c.layout != LAYOUT) {
+            fault = "Unsupported encoder layout: " + c.layout;
+            stop();
+            telemetry.addLine(fault);
+            RobotLog.ee(TAG, fault);
+            return;
+        }
         imu = new RevImuHeadingSource(hardwareMap);
         if (c.odometryReady()) pose = new EncoderPose(new Pose2d(0, 0, Math.PI / 2), c);
         telemetry.addLine(
@@ -43,7 +51,8 @@ public final class OdometryCalibration extends OpMode {
     }
 
     public void start() {
-        snapshot = new DriveSnapshot(hardwareMap, 3);
+        if (done) return;
+        snapshot = new DriveSnapshot(hardwareMap, LAYOUT.count);
         lastMotion = start = System.nanoTime();
     }
 
@@ -78,7 +87,7 @@ public final class OdometryCalibration extends OpMode {
             yaw = h;
             last = ns;
         }
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < ticks.length; i++) {
             tps[i] = drive.velocity(i);
             if (!Double.isFinite(tps[i])) fault = "Invalid encoder velocity " + i;
             if (ticks[i] != prior[i] || tps[i] != 0 || trials.running) lastMotion = ns;
@@ -107,7 +116,7 @@ public final class OdometryCalibration extends OpMode {
         }
         WheelSpeeds next = trials.update(ns, forward, rotation, held, released,
                 ns - lastMotion >= 200_000_000L, select);
-        for (int i = 0; i < 3 && fault.isEmpty(); i++) {
+        for (int i = 0; i < ticks.length && fault.isEmpty(); i++) {
             double oldPower = i == 1 ? output.frontRight : output.frontLeft;
             double power = i == 1 ? next.frontRight : next.frontLeft;
             boolean due = ns - checkTime[i] >= 400_000_000L;
@@ -121,7 +130,7 @@ public final class OdometryCalibration extends OpMode {
         boolean wasMoving = output != WheelSpeeds.STOP;
         done = !fault.isEmpty();
         boolean coast = false;
-        for (int i = 0; i < c.layout.count; i++) {
+        for (int i = 0; i < ticks.length; i++) {
             double power = i % 2 == 0 ? output.frontLeft : output.frontRight;
             if (power == 0 && Math.abs((long) (ticks[i] - prior[i])) > 1) coast = true;
         }
@@ -232,9 +241,15 @@ public final class OdometryCalibration extends OpMode {
             lastLog = ns;
         }
         last = ns;
-        System.arraycopy(ticks, 0, prior, 0, 4);
+        updatePrior(ticks, prior);
         yaw = h;
         if (done) stop();
+    }
+
+    static void updatePrior(int[] ticks, int[] prior) {
+        if (ticks.length != LAYOUT.count || prior.length != ticks.length)
+            throw new IllegalArgumentException("Expected FL, FR, RL encoder snapshots");
+        System.arraycopy(ticks, 0, prior, 0, ticks.length);
     }
 
     private static final long SESSION = 60_000_000_000L;
