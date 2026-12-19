@@ -159,25 +159,28 @@ abstract class MotionPrimitive {
                 if (direction * travel[i] > 12) wheelResponse = true;
             }
             if (trimSign != 0) {
+                if (now - checkTime >= 500_000_000L) return end("Trim timeout");
+                boolean inTolerance = Math.abs(remaining) <= TOLERANCE;
+                // A small residual can enter tolerance before either progress threshold is met.
+                boolean checkProgress = !inTolerance && now - checkTime >= 400_000_000L;
                 double error = trimSign * (sign * angle - turn);
                 double rate = Math.max(0, trimSign * angularRate);
                 for (int i = 0; i < travel.length; i++) {
                     int delta = (i == 1 ? trimSign : -trimSign) * (travel[i] - checkpoint[i]);
                     if (delta < -5) return end("Reversed trim encoder " + i);
-                    if (now - checkTime >= 400_000_000L && delta < 2) return end("Trim stall " + i);
+                    if (checkProgress && delta < 2) return end("Trim stall " + i);
                 }
                 double progress = trimSign * (turn - checkpointYaw);
                 if (progress < -.01) return end("Wrong trim direction");
-                if (now - checkTime >= 400_000_000L && progress < .01)
+                if (checkProgress && progress < .01)
                     return end("No IMU trim response");
-                if (error <= .035 + .05 * rate || rate > .35) {
+                if (inTolerance || error <= .035 + .05 * rate || rate > .35) {
                     trimSign = 0;
                     stillSince = now;
                     state = "Settling after trim";
                     demand = power = 0;
                     return WheelSpeeds.STOP;
                 }
-                if (now - checkTime >= 500_000_000L) return end("Trim timeout");
                 demand = sign * trimSign * Math.min(.25, 4 * error);
                 power = Math.min(.44, (now - checkTime) * 1.3e-9);
                 return AutoDrive.mix(0, -trimSign * power);
