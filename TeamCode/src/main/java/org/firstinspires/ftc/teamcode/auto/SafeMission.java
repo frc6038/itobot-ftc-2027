@@ -38,101 +38,34 @@ final class SafeMission {
                 + (reverse3 ? Math.PI : 0);
     }
 
-    // One complete operator run. Timing is per command, never a ball sensor.
-    static final class Approval {
-        final long[] durations = new long[Mission.MAX_POLLEN];
-        final long[] gaps = new long[Mission.MAX_POLLEN];
-        double minRange = Double.POSITIVE_INFINITY, maxRange;
-        long parkMs;
-        int count;
-        boolean accepted;
-        double offset = AIM_BEARING_OFFSET_RADIANS;
-
-        boolean valid() {
-            if (count < 1 || count > Mission.MAX_POLLEN || parkMs <= 0 || parkMs >= BUDGET
-                    || !(minRange >= VisionCross.MIN_CAPTURE && minRange <= maxRange
-                    && maxRange <= VisionCross.MAX_CAPTURE)) return false;
-            long total = 0;
-            for (int i = 0; i < count; i++) {
-                if (durations[i] <= 0 || durations[i] >= Mission.Stage.FIRST.limit
-                        || (i == 0 ? gaps[i] != 0 : gaps[i] <= 0)
-                        || gaps[i] >= Mission.Stage.FIRST.limit) return false;
-                total += durations[i] + gaps[i];
-            }
-            return total < Mission.Stage.FIRST.limit && total + parkMs < BUDGET;
-        }
-
-        static Approval configured(Calibration c) {
-            Approval a = new Approval();
-            if (!c.permitted(Mission.Mode.PRELOAD)) return a;
-            a.count = PRELOAD;
-            a.minRange = c.minRangeMeters;
-            a.maxRange = c.maxRangeMeters;
-            a.offset = c.aimOffsetRad;
-            a.parkMs = c.parkingVerified ? c.parkMs : PARK_RESERVE_MS;
-            Arrays.fill(a.durations, c.pulseMs);
-            Arrays.fill(a.gaps, 1, PRELOAD, c.gapMs);
-            a.accepted = true;
-            return a;
-        }
-
-        boolean usable() {
-            return accepted && count == PRELOAD && valid();
-        }
-
-        static Approval read(String record, double scale) {
-            Approval a = new Approval();
-            String[] v = record.split(" ");
-            try {
-                if (v.length < 7 || Double.parseDouble(v[0]) != scale) return a;
-                a.count = Integer.parseInt(v[1]);
-                if (a.count < 1 || a.count > Mission.MAX_POLLEN || v.length != 5 + 2 * a.count)
-                    return new Approval();
-                a.minRange = Double.parseDouble(v[2]);
-                a.maxRange = Double.parseDouble(v[3]);
-                a.parkMs = Long.parseLong(v[4]);
-                for (int i = 0; i < a.count; i++) {
-                    a.durations[i] = Long.parseLong(v[5 + 2 * i]);
-                    a.gaps[i] = Long.parseLong(v[6 + 2 * i]);
-                }
-                if (a.valid()) return a;
-            } catch (NumberFormatException ignored) {
-                // Reject incomplete records. Loading data alone never grants approval.
-            }
-            return new Approval();
-        }
-    }
-
+    // Provisional TimedAuto windows from main. No per-ball timing is measured.
+    static final long SPINUP_MS = 3000, SHOOT_MS = 5000;
+    // The last run spent 5.1 s in DEPART alone. Reserve another 11 s for
+    // the two longer lines and corner (planning allowance, not a measured park).
+    static final long PARK_RESERVE_MS = 16000;
+    private static final double PARK_TOL = Math.toRadians(4);
     final DryRoute route;
-    final Approval profile;
-    final boolean scoringEnabled;
     final VisionCross vision = new VisionCross(0, VisionCross.Frame.CAMERA,
             VisionMount.UNKNOWN, VisionMount.UNKNOWN, 0);
     private final ShotLock lock;
-    private final double offset;
     private final long start;
     private final int[] prior = new int[3];
     long departureMs = -1;
-    private long last, stillSince, aimStart, pulseStart, nextPulse;
+    private long last, stillSince, pulseEnd;
+    private long spinStart = -1, feedStart = -1;
     private double yaw, goal, settledHeading;
     private MotionPrimitive motion;
     private int sign;
-    // e39b535 took 3318 ms for P1 after arming. Budget two similar stops,
-    // extra straight travel and two pivots when no measured reserve exists.
-    static final long PARK_RESERVE_MS = 15000;
     Stage stage;
     WheelSpeeds output = WheelSpeeds.STOP;
     boolean feed;
     int attempts, pulses;
     String reason = "", scoring = "NONE";
 
-    SafeMission(Approval approval, double scale, long start) {
+    SafeMission(double scale, long start) {
         vision.allowScrub = true;
         this.start = start;
-        profile = approval;
-        scoringEnabled = profile.usable();
-        offset = scoringEnabled ? profile.offset : AIM_BEARING_OFFSET_RADIANS;
-        lock = new ShotLock("RED", offset, VisionCross.MIN_CAPTURE, VisionCross.MAX_CAPTURE);
+        lock = new ShotLock("RED", AIM_BEARING_OFFSET_RADIANS, VisionCross.MIN_CAPTURE, VisionCross.MAX_CAPTURE);
         route = new DryRoute(scale);
         stage = P1;
         if (!route.fault.isEmpty()) abort(route.fault);
@@ -175,7 +108,7 @@ final class SafeMission {
         double d = normalizeRadians(target - route.heading);
         sign = d > 0 ? 1 : -1;
         motion = null;
-        if (Math.abs(d) > TOL) {
+        if (Math.abs(d) > pivotTolerance()) {
             MotionPrimitive.Turn turn = new MotionPrimitive.Turn(Math.abs(d));
             turn.allowScrub = true;
             motion = turn;
@@ -184,9 +117,8 @@ final class SafeMission {
 
     private void aim(long now, int[] ticks) {
         stage = AIM;
-        aimStart = now;
         route.monitorPivot(true);
-        vision.beginAlignment(now, ticks, route.heading, offset);
+        vision.beginAlignment(now, ticks, route.heading, AIM_BEARING_OFFSET_RADIANS);
     }
 
     void skipScoring(String why) {
@@ -207,12 +139,13 @@ final class SafeMission {
     }
 
     private void planDeparture() {
-        if (Math.abs(normalizeRadians(route.heading - REAR)) > Math.toRadians(38)) {
-            abort("Invalid departure pose");
-            return;
-        }
+        // pivot() takes the shortest turn from the current settled IMU heading.
         route.advance();
         pivot(DEPART, POINTS[2].getHeading());
+    }
+
+    private double pivotTolerance() {
+        return stage == DEPART || stage == CORNER ? PARK_TOL : TOL;
     }
 
     private void arrived(long now, int[] ticks) {
@@ -221,7 +154,7 @@ final class SafeMission {
                 abort("Endpoint displacement");
                 return;
             }
-        } else if (Math.abs(normalizeRadians(goal - route.heading)) > TOL) {
+        } else if (Math.abs(normalizeRadians(goal - route.heading)) > pivotTolerance()) {
             abort("Pivot pose");
             return;
         }
@@ -241,10 +174,9 @@ final class SafeMission {
         }
     }
 
-    void step(long now, int[] ticks, double imu, TargetObservation raw, boolean ready, String fault) {
+    void step(long now, int[] ticks, double imu, TargetObservation raw, boolean ready, String scoringFault) {
         output = WheelSpeeds.STOP;
         if (done()) return;
-        if (!fault.isEmpty()) { abort(fault); return; }
         if (now < start || elapsed(now) >= BUDGET) { abort("Deadline"); return; }
         if (ticks == null || ticks.length != 3 || !Double.isFinite(imu)) {
             abort("Drive sensors");
@@ -288,33 +220,38 @@ final class SafeMission {
         if (stage == SETTLE) {
             if (now - stillSince >= 250_000_000L) planDeparture();
         } else if (stage == AIM) {
-            score(now, ticks, raw, ready);
+            if (!scoringFault.isEmpty()) skipScoring(scoringFault);
+            else score(now, ticks, raw, ready);
         } else if (motion == null) {
             if (now - stillSince >= 250_000_000L) arrived(now, ticks);
         } else {
             output = motion.step(now, ticks, route.heading, motion.ready ? sign : 0);
             if (motion.done) {
-                if (!motion.settled) abort(motion.state);
-                else arrived(now, ticks);
+                // 1797710441905 settled at 157.843° for a 154.755° departure.
+                // Only a completed, stopped trim may use the parking tolerance.
+                boolean parkingResidual = (stage == DEPART || stage == CORNER)
+                        && motion instanceof MotionPrimitive.Turn && motion.braking
+                        && "Outside provisional tolerance".equals(motion.state)
+                        && Math.abs(normalizeRadians(goal - route.heading)) <= PARK_TOL;
+                if (motion.settled || parkingResidual) arrived(now, ticks);
+                else abort(motion.state);
             }
         }
     }
 
     boolean prepareShooter(long now) {
-        // Never spin an unneeded shaft during navigation. Start only after the
-        // rear pivot settles and RED SCORING has been acquired.
-        return scoringEnabled && stage == AIM && vision.corrected.visible
-                && "RED SCORING".equals(vision.corrected.identity) && !vision.targetFailed
-                && scoringLeft(now) > 100;
+        // The physical rear pivot finished at 9785 ms. Overlap spin-up with
+        // its final quadrant, leaving the park reserve intact. Feeding is AIM-only.
+        boolean approaching = stage == REAR_TURN
+                && Math.abs(normalizeRadians(REAR - route.heading)) <= Math.PI / 2;
+        return (approaching || stage == AIM) && scoringLeft(now) > 100;
     }
 
-    long parkReserve() {
-        return scoringEnabled ? profile.parkMs : PARK_RESERVE_MS;
-    }
+    void shooterStarted(long now) { spinStart = now; }
 
     long scoringLeft(long now) {
-        return Math.min(Mission.Stage.FIRST.limit - (now - aimStart) / 1_000_000L,
-                BUDGET - elapsed(now) - parkReserve());
+        long left = BUDGET - elapsed(now) - PARK_RESERVE_MS;
+        return feedStart < 0 ? left : Math.min(left, SHOOT_MS - (now - feedStart) / 1_000_000L);
     }
 
     private void score(long now, int[] ticks, TargetObservation raw, boolean ready) {
@@ -326,40 +263,42 @@ final class SafeMission {
                 return;
             }
         } else vision.corrected = vision.project(raw);
-        long left = scoringLeft(now);
-        if (vision.targetFailed || left <= 100 || scoringEnabled && !feed && left <= profile.durations[pulses] + 100) {
-            output = WheelSpeeds.STOP;
-            depart(vision.targetFailed ? vision.reason : "Scoring cutoff");
+        if (vision.targetFailed || scoringLeft(now) <= 100) {
+            skipScoring(vision.targetFailed ? vision.reason : "Scoring cutoff");
             return;
         }
         if (vision.state != VisionCross.State.COMPLETE) return;
-        if (!scoringEnabled) {
-            depart("No verified four-ball range and feed timing");
-            return;
-        }
         TargetObservation t = vision.corrected;
         boolean aligned = "RED SCORING".equals(t.identity)
                 && Math.abs(t.bearingRadians) <= Math.toRadians(30)
-                && Math.abs(t.bearingRadians - offset) <= AIM_TOLERANCE_RADIANS
+                && Math.abs(t.bearingRadians - AIM_BEARING_OFFSET_RADIANS) <= AIM_TOLERANCE_RADIANS
                 && t.isFresh(now, MAX_TARGET_AGE_NANOS);
         if (!aligned) { depart("Lock lost"); return; }
         if (Math.abs(normalizeRadians(route.heading - settledHeading)) > .005) {
-            abort("Movement after vision verification");
+            skipScoring("Movement after vision verification");
             return;
         }
-        boolean inRange = t.rangeMeters >= profile.minRange && t.rangeMeters <= profile.maxRange;
-        boolean permit = lock.update(t, now, inRange && now - stillSince >= 250_000_000L) && ready;
+        boolean locked = lock.update(t, now, now - stillSince >= 250_000_000L);
+        if (spinStart < 0 || now - spinStart < SPINUP_MS * 1_000_000L) return;
         if (feed) {
-            if (!permit) { depart("Pulse interrupted"); return; }
-            if (now - pulseStart >= profile.durations[pulses] * 1_000_000L) {
+            // Split the bounded RT window across at most four starts. A speed
+            // dip cuts both outputs immediately and consumes this attempt.
+            boolean complete = now >= pulseEnd;
+            if (!locked || !ready || complete) {
                 feed = false;
                 lock.reset();
-                if (++pulses == PRELOAD) depart("Pulse budget exhausted");
-                else nextPulse = now + profile.gaps[pulses] * 1_000_000L;
+                if (complete && locked && ready) pulses++;
+                if (!locked || attempts == PRELOAD) depart(!locked ? "Lock lost" : "Feed budget exhausted");
             }
-        } else if (permit && attempts < PRELOAD && now >= nextPulse) {
+        } else if (locked && ready && attempts < PRELOAD) {
+            if (feedStart < 0) feedStart = now;
+            // Leave time to re-lock between starts. A shortened window
+            // never extends a command past its share of the 5 s limit.
+            long slot = (scoringLeft(now) - 100) / (PRELOAD - attempts);
+            long duration = Math.min(SHOOT_MS / PRELOAD, slot - ShotLock.SETTLE_MS);
+            if (duration <= 0) { depart("Scoring cutoff"); return; }
             attempts++;
-            pulseStart = now;
+            pulseEnd = now + duration * 1_000_000L;
             feed = true;
         }
     }

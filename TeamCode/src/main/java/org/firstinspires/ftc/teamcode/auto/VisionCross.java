@@ -180,7 +180,7 @@ final class VisionCross {
         if (dt <= 0 || dt > .1 || Math.abs(dh) > 5 * dt + .015)
             return abort("IMU jump or loop gap");
         headingTravel += Math.abs(dh);
-        if (headingTravel > Math.toRadians(35)) return abort("Vision heading limit");
+        if (headingTravel > Math.toRadians(35)) return targetFailure("Vision heading limit");
         yawRate += dt / (.07 + dt) * (dh / dt - yawRate);
         if (Math.abs(dh) > .002 || Math.abs(yawRate) > .05
                 || Math.abs(AngleMath.normalizeRadians(yaw - stillYaw)) > .005) {
@@ -198,7 +198,7 @@ final class VisionCross {
             double power = i == 1 ? output.frontRight : output.frontLeft;
             if (power != 0 && Math.signum(power) * (ticks[i] - check[i]) < -5)
                 return abort("Reversed vision encoder " + i);
-            if (distance[i] > 500) return abort("Vision encoder limit " + i);
+            if (distance[i] > 500) return targetFailure("Vision encoder limit " + i);
             if (delta != 0) stillSince = now;
         }
         if (output.frontLeft * output.frontRight < 0

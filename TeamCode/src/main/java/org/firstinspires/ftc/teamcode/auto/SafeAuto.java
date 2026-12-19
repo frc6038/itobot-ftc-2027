@@ -3,8 +3,6 @@ package org.firstinspires.ftc.teamcode.auto;
 import static org.firstinspires.ftc.teamcode.auto.SafeMission.Stage.*;
 import static org.firstinspires.ftc.teamcode.config.RobotConfig.Vision.*;
 
-import android.content.SharedPreferences;
-
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
@@ -19,7 +17,7 @@ import org.firstinspires.ftc.teamcode.vision.*;
 
 @Autonomous(name = "ITOBOT: SAFE AUTO", group = "ITOBOT")
 public final class SafeAuto extends OpMode {
-    private SafeMission.Approval approval;
+    private String scoringFault = "";
     private final VisionCrossTest.FrameMonitor monitor = new VisionCrossTest.FrameMonitor();
     private final VisionCross stream = new VisionCross(0, VisionCross.Frame.CAMERA,
             VisionMount.UNKNOWN, VisionMount.UNKNOWN, 0);
@@ -44,30 +42,29 @@ public final class SafeAuto extends OpMode {
         session = AutoSession.open(this);
         calibration = new SafeCalibration(AutoSession.directory());
         calibration.load();
-        SharedPreferences records = hardwareMap.appContext.getSharedPreferences("safe-auto-v1", 0);
-        approval = SafeMission.Approval.read(records.getString("profile", ""), calibration.scale);
-        approval.accepted = records.getBoolean("accepted", false)
-                && !records.getString("trial", "").isEmpty()
-                && !records.getString("revision", "").isEmpty();
-        if (!approval.usable()) approval = SafeMission.Approval.configured(new Calibration());
         session.offer("driveProfile=" + calibration.source + " ticks=" + calibration.ticks
                 + " mm=" + calibration.mm + " scale=" + calibration.scale + " reason=" + calibration.reason);
         try {
             drive = new RevMecanumDriveIO(hardwareMap);
             imu = new RevImuHeadingSource(hardwareMap);
-            intakeIO = new RevIntakeIO(hardwareMap);
-            intake = new IntakeSubsystem(intakeIO, Intake.INTAKE_POWER,
-                    Intake.OUTTAKE_POWER, Intake.TRIGGER_DEADBAND);
-            shooter = new ShooterSubsystem(hardwareMap, false);
             if (!calibration.reason.isEmpty()) { finish(calibration.reason); return; }
             if (calibration.pendingImport && !calibration.save(SafeCalibration.REPORTED_MM)) {
                 finish(calibration.reason);
                 return;
             }
-            if (!Intake.ENABLED || !ShooterSubsystem.approved()) approval.accepted = false;
         } catch (RuntimeException e) {
             finish("Hardware init: " + e);
             return;
+        }
+        try {
+            intakeIO = new RevIntakeIO(hardwareMap);
+            intake = new IntakeSubsystem(intakeIO, Intake.INTAKE_POWER,
+                    Intake.OUTTAKE_POWER, Intake.TRIGGER_DEADBAND);
+            shooter = new ShooterSubsystem(hardwareMap, false);
+            if (!Intake.ENABLED || !ShooterSubsystem.approved()) scoringFault = "Scoring hardware disabled";
+        } catch (RuntimeException e) {
+            scoringFault = "Scoring init: " + e;
+            stopScoring();
         }
         try {
             camera = new VisionPortalVisionIO(hardwareMap, CAMERA_NAME, monitor);
@@ -96,17 +93,17 @@ public final class SafeAuto extends OpMode {
         observe(false);
         telemetry.addData("AUTO / preload", SafeMission.PRELOAD);
         telemetry.addData("Camera", live ? "RED SCORING camera ready" : stream.done() ? stream.reason : "Opening");
-        telemetry.addLine(stream.done() ? "Camera unavailable. PARK only." : approval.usable()
-                ? "Automatic scoring" : "No verified range/feed timing. Align then PARK.");
+        telemetry.addLine(stream.done() ? "Camera unavailable. PARK only."
+                : scoringFault.isEmpty() ? "Automatic scoring" : "PARK only. " + scoringFault);
         telemetry.addLine("READY - START. B abort.");
     }
 
     @Override public void start() {
         if (terminal) return;
         start = System.nanoTime();
-        mission = new SafeMission(approval, calibration.scale, start);
+        mission = new SafeMission(calibration.scale, start);
         session.offer("mode=AUTO scale=" + calibration.scale + " inventory=" + SafeMission.PRELOAD
-                + " parkMs=" + mission.parkReserve() + " scoringEnabled=" + mission.scoringEnabled);
+                + " parkMs=" + SafeMission.PARK_RESERVE_MS + " scoringFault=" + scoringFault);
         if (mission.done()) { finish(null); return; }
         if (cancelled()) { finish("Operator abort"); return; }
         snapshot = new DriveSnapshot(hardwareMap, 3);
@@ -155,19 +152,27 @@ public final class SafeAuto extends OpMode {
             raw = observe(aiming);
         }
         long now = System.nanoTime();
-        boolean prepare = live && mission.prepareShooter(now);
-        if ((prepare || spinning) && !intakeIO.channelReady()) {
-            finish("Intake disabled or wrong mode");
-            return;
+        if (stream.done()) scoringFault = stream.reason;
+        if (live && scoringFault.isEmpty() && mission.prepareShooter(now)) {
+            try {
+                if (!intakeIO.channelReady()) {
+                    scoringFault = "Intake disabled or wrong mode";
+                } else {
+                    if (!spinning) {
+                        spinning = true;
+                        shooter.startSafeAuto();
+                        mission.shooterStarted(System.nanoTime());
+                    }
+                    shooter.update();
+                    scoringFault = shooter.gate.fault;
+                }
+            } catch (RuntimeException e) {
+                scoringFault = "Shooter I/O: " + e;
+            }
         }
-        if (prepare && !spinning) {
-            shooter.startSafeAuto();
-            spinning = true;
-        }
-        if (spinning) shooter.update();
-        mission.step(now, ticks, yaw, raw, spinning && shooter.gate.ready,
-                spinning ? shooter.gate.fault : "");
-        if (mission.stage == AIM && !live && stream.done()) mission.skipScoring(stream.reason);
+        if (spinning && !scoringFault.isEmpty()) stopScoring();
+        mission.step(now, ticks, yaw, raw, spinning && shooter.gate.ready, scoringFault);
+        if (mission.stage == AIM && !scoringFault.isEmpty()) mission.skipScoring(scoringFault);
         if (mission.done()) { finish(null); return; }
         if (spinning && (!live || !mission.prepareShooter(now))) {
             stopScoring();
@@ -178,21 +183,26 @@ public final class SafeAuto extends OpMode {
             finish("Operator abort or stale command");
             return;
         }
-        if (mission.feed && !spinning) {
-            finish("Shooter unavailable during feed");
-            return;
-        }
+        if (mission.feed && !spinning) mission.skipScoring("Shooter unavailable during feed");
         if (mission.feed || aiming && mission.output != WheelSpeeds.STOP) {
             if (!raw.isFresh(commit, MAX_TARGET_AGE_NANOS) || mission.scoringLeft(commit) <= 0) {
                 mission.skipScoring("Stale scoring command");
                 stopScoring();
-                if (mission.done()) { finish(null); return; }
             }
         }
-        if (spinning && !commandFeed(shooter, intake, mission.feed)) {
-            finish("Feeder interlock " + shooter.gate.fault);
-            return;
+        if (spinning) {
+            try {
+                if (!commandFeed(shooter, intake, mission.feed))
+                    scoringFault = "Feeder interlock " + shooter.gate.fault;
+            } catch (RuntimeException e) {
+                scoringFault = "Feed I/O: " + e;
+            }
+            if (!scoringFault.isEmpty()) {
+                stopScoring();
+                if (mission.stage == AIM) mission.skipScoring(scoringFault);
+            }
         }
+        if (mission.done()) { finish(null); return; }
         long beforeDrive = System.nanoTime();
         if (cancelled() || beforeDrive - cycle >= 100_000_000L
                 || mission.elapsed(beforeDrive) >= SafeMission.BUDGET) {
@@ -211,7 +221,7 @@ public final class SafeAuto extends OpMode {
                 + " elapsedMs=" + mission.elapsed(now) + " errorM=" + r.error + " target=" + t.identity
                 + " corrected=" + t.rangeMeters + "," + t.bearingRadians + " ageNs=" + (now - t.timestampNanos)
                 + " frontCommonTicks=" + r.frontCommonTicks
-                + " spinning=" + spinning + " intake=" + (intake == null ? 0 : intake.getCommandedPower())
+                + " scoringFault=" + scoringFault + " spinning=" + spinning + " intake=" + (intake == null ? 0 : intake.getCommandedPower())
                 + " ready=" + (spinning && shooter.gate.ready) + " feed=" + mission.feed
                 + " attempts=" + mission.attempts + mission.straightStatus() + " reason=" + mission.reason);
         if (now - report >= 200_000_000L) {

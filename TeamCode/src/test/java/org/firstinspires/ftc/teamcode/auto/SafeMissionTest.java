@@ -14,19 +14,6 @@ import org.firstinspires.ftc.teamcode.config.RobotConfig.Intake;
 import org.junit.Test;
 
 public class SafeMissionTest {
-    static Approval fixture() {
-        Approval a = new Approval();
-        a.accepted = true;
-        a.count = 4;
-        a.minRange = .95;
-        a.maxRange = 1.05;
-        java.util.Arrays.fill(a.durations, 120);
-        java.util.Arrays.fill(a.gaps, 160);
-        a.gaps[0] = 0;
-        a.parkMs = 17000;
-        return a;
-    }
-
     @Test public void geometryAndAllDepartureChoices() {
         double total = 0;
         double[] lengths = {0, .541468, .732417, 1.523306};
@@ -44,16 +31,8 @@ public class SafeMissionTest {
         assertTrue(forward < rotation(REAR, true, true));
     }
 
-    @Test public void independentGatesAndInvalidMeasurement() {
-        assertFalse(Approval.configured(new Calibration()).usable());
-        Approval a = fixture();
-        assertTrue(a.usable());
-        a.count = 2;
-        assertFalse(a.usable());
-        a.count = 4;
-        a.parkMs = 0;
-        assertFalse(a.usable());
-        assertEquals(ABORT, new SafeMission(a, DryRoute.measuredScale(0, 400), 1).stage);
+    @Test public void invalidMeasurementStillAborts() {
+        assertEquals(ABORT, new SafeMission(DryRoute.measuredScale(0, 400), 1).stage);
     }
 
     static class Run {
@@ -67,11 +46,14 @@ public class SafeMissionTest {
         double y = .88, x;
         int mismatch;
         Stage previous;
-        Run() { this(fixture(), .0008); }
-        Run(Approval profile, double scale) {
-            m = new SafeMission(profile, scale, now);
-        }
+        long started = -1;
+        Run() { this(.0008); }
+        Run(double scale) { m = new SafeMission(scale, now); }
         void step() {
+            if (started < 0 && fault.isEmpty() && m.prepareShooter(now)) {
+                started = now;
+                m.shooterStarted(now);
+            }
             int left = (int)Math.round(l);
             now += 20_000_000L;
             TargetObservation t = id == null ? TargetObservation.NONE
@@ -84,6 +66,8 @@ public class SafeMissionTest {
                 assertEquals(AIM, m.stage);
                 assertSame(WheelSpeeds.STOP, w);
                 assertTrue(ready);
+                assertTrue(started >= 0 && now - started >= SPINUP_MS * 1_000_000L);
+                assertTrue(m.attempts <= 4);
                 assertEquals("RED SCORING", id);
             }
             dl += Math.max(-slewPerStep, Math.min(slewPerStep, w.frontLeft * ticksPerStep - dl));
@@ -107,20 +91,17 @@ public class SafeMissionTest {
         }
     }
 
-    @Test public void driveAndLive() {
-        Run drive = new Run(new Approval(), .0008);
-        drive.parked();
-        assertEquals(0, drive.m.attempts);
-        Run live = new Run();
-        live.parked();
-        assertEquals(4, live.m.pulses);
-        assertEquals(4, live.m.attempts);
+    @Test public void defaultAutoUsesBoundedFeedAndReservesParkTime() {
+        Run run = new Run();
+        run.parked();
+        assertEquals(PRELOAD, run.m.attempts);
+        assertTrue(run.m.departureMs <= BUDGET - PARK_RESERVE_MS);
     }
 
     @Test public void routeSettlesWithHigherWheelSpeedAndBothCoastEstimates() {
         // Plant sensitivity test. No change to the robot's stored distance scale.
         for (double decel : new double[]{2237, 2991}) {
-            Run run = new Run(new Approval(), .0008);
+            Run run = new Run(.0008);
             run.ticksPerStep = 1675 * .02;
             run.slewPerStep = decel * .02 * .02;
             run.parked();
@@ -133,7 +114,7 @@ public class SafeMissionTest {
             if (i == 0) run.id = null;
             if (i == 1) run.id = "RED AUDIENCE";
             if (i == 2) run.age = 200_000_000L;
-            if (i == 3) run.y = 1.4;
+            if (i == 3) run.y = 6;
             if (i == 4) run.ready = false;
             run.parked();
             assertEquals(0, run.m.attempts);
@@ -143,7 +124,8 @@ public class SafeMissionTest {
     @Test public void reserveAndInterruptedPulse() {
         Run run = new Run();
         run.until(AIM);
-        run.m.profile.parkMs = BUDGET - run.m.elapsed(run.now) - 200;
+        run.started = run.now + 10_000_000_000L;
+        run.m.shooterStarted(run.started);
         run.parked();
         assertEquals(0, run.m.attempts);
         run = new Run();
@@ -177,17 +159,16 @@ public class SafeMissionTest {
         assertEquals(0, run.m.attempts);
     }
 
-    @Test public void lostTagDuringFeedAndShaftFaultHaveDifferentOutcomes() {
+    @Test public void lostTagAndShaftFaultStopFeedThenPark() {
         for (boolean hardwareFault : new boolean[]{false, true}) {
             Run run = new Run();
-            while (!run.m.done() && run.m.pulses == 0) run.step();
-            assertEquals(1, run.m.pulses);
+            while (!run.m.done() && !run.m.feed) run.step();
+            assertTrue(run.m.feed);
             if (hardwareFault) run.fault = "Shaft overspeed";
             else run.id = null;
             run.step();
             assertFalse(run.m.feed);
-            if (hardwareFault) assertEquals(ABORT, run.m.stage);
-            else run.parked();
+            run.parked();
             assertEquals("PARTIAL", run.m.scoring);
         }
     }
@@ -198,7 +179,7 @@ public class SafeMissionTest {
             run.until(i == 0 ? REAR_TURN : AIM);
             if (i == 0) run.mismatch = 50;
             if (i == 1) run.yaw = Double.NaN;
-            if (i == 2) run.fault = "Motor disabled";
+            if (i == 2) run.yaw += 1;
             if (i == 3) run.now += 29_000_000_000L;
             if (i == 4) run.l += 200;
             run.step();
@@ -209,10 +190,11 @@ public class SafeMissionTest {
         }
     }
 
-    @Test public void missingParametersDoNotInterruptPivotOrPark() {
-        Run run = new Run(new Approval(), .265 / 387.75);
+    @Test public void shooterStartupFaultDoesNotInterruptPivotOrPark() {
+        Run run = new Run(.265 / 387.75);
         run.until(REAR_TURN);
         double initial = run.l;
+        run.fault = "Invalid/reversed right encoder";
         while (run.m.stage == REAR_TURN) {
             // Simulated RL response proportional to the observed 47 vs 96 ticks.
             run.mismatch = (int)Math.round((initial - run.l) * 49 / 96);
@@ -220,43 +202,60 @@ public class SafeMissionTest {
         }
         assertTrue(Math.abs(run.mismatch) > 60);
         assertEquals(run.m.reason, AIM, run.m.stage);
-        while (!run.m.done()) {
-            assertFalse(run.m.prepareShooter(run.now));
-            run.step();
-        }
         run.parked();
         assertEquals(0, run.m.attempts);
-        assertTrue(run.m.reason.contains("No verified"));
+        assertEquals(run.fault, run.m.reason);
     }
 
-    @Test public void verifiedPreloadDoesNotNeedOperatorControls() {
-        Calibration c = new Calibration();
-        c.aimVerified = true;
-        c.aimOffsetRad = 0;
-        c.minRangeMeters = .9;
-        c.maxRangeMeters = 1.1;
-        c.pulseMs = 120;
-        c.gapMs = 160;
-        Run run = new Run(Approval.configured(c), .265 / 387.75);
+    @Test public void visionTravelLimitSettlesAndReplansFromActualHeading() {
+        Run run = new Run(.265 / 387.75);
+        run.until(AIM);
+        // Camera tracking ends while rotating, with additional coast beyond 38 degrees.
+        for (int i = 0; i < 14; i++) {
+            run.yaw -= .055;
+            run.l += 25;
+            run.r -= 25;
+            run.step();
+        }
+        assertEquals(SETTLE, run.m.stage);
         run.parked();
-        assertEquals(4, run.m.pulses);
+        assertEquals("Vision heading limit", run.m.reason);
+        assertEquals(0, run.m.attempts);
     }
 
-    @Test public void storedProfileRequiresCorrectScaleAndVerifiedTiming() {
-        String record = "0.0008 4 0.95 1.05 15000 100 0 100 200 100 200 100 200";
-        assertFalse(Approval.read(record, .265 / 387.75).valid());
-        assertFalse(Approval.read(record + " 0", .0008).valid());
-        Approval a = Approval.read(record, .0008);
-        assertFalse(a.usable());
-        a.accepted = true;
-        assertTrue(a.usable());
-        a.gaps[2] = 0;
-        assertFalse(a.usable());
+    @Test public void departureAcceptsRecordedSettledResidualButRejectsLargerError() {
+        for (double residual : new double[]{3.0881243896484136, 5}) {
+            Run run = new Run(.265 / 387.75);
+            run.fault = "Skip scoring";
+            run.until(DEPART);
+            double goal = POINTS[2].getHeading();
+            // Simulate a small rebound after both the main turn and the trim.
+            boolean moving = false;
+            int stops = 0;
+            while (run.m.stage == DEPART) {
+                run.step();
+                if (run.m.output.frontLeft != 0) moving = true;
+                else if (moving) {
+                    moving = false;
+                    stops++;
+                    run.yaw -= (run.dr - run.dl) / 1020;
+                    run.dl = run.dr = 0;
+                    run.yaw += org.firstinspires.ftc.teamcode.math.AngleMath.normalizeRadians(
+                            goal + Math.toRadians(residual) - run.m.route.heading);
+                }
+            }
+            assertTrue(stops >= 2);
+            assertEquals(residual, Math.toDegrees(run.m.route.heading - goal), 1e-6);
+            if (residual < 4) {
+                assertEquals(run.m.reason, P2, run.m.stage);
+                run.parked();
+            } else assertEquals(ABORT, run.m.stage);
+        }
     }
 
     @Test public void pivotScrubDoesNotExcuseTranslationOrDeadRearEncoder() {
         for (boolean stall : new boolean[]{false, true}) {
-            Run run = new Run(new Approval(), .265 / 387.75);
+            Run run = new Run(.265 / 387.75);
             run.until(REAR_TURN);
             double initial = run.l;
             while (run.m.stage == REAR_TURN) {
@@ -271,10 +270,7 @@ public class SafeMissionTest {
 
     @Test public void regulatedScoringWithVisionTurnAndShutdownBeforePark() {
         assertTrue(ShooterSubsystem.approved());
-        Approval profile = fixture();
-        profile.count = 4;
-        profile.parkMs = 15000;
-        Run run = new Run(profile, .265 / 387.75);
+        Run run = new Run(.265 / 387.75);
         ShooterSubsystemTest.Rig rig = ShooterSubsystemTest.Rig.configured();
         double[] power = {0};
         IntakeSubsystem intake = new IntakeSubsystem(v -> power[0] = v,
@@ -286,7 +282,7 @@ public class SafeMissionTest {
         while (!run.m.done()) {
             stages.add(run.m.stage);
             if (run.m.prepareShooter(run.now) && !spinning) {
-                assertEquals(AIM, run.m.stage);
+                assertEquals(REAR_TURN, run.m.stage);
                 rig.shooter.startSafeAuto();
                 spinning = true;
             }
@@ -320,13 +316,13 @@ public class SafeMissionTest {
         }
         run.parked();
         assertTrue(stages.containsAll(java.util.Arrays.asList(P1, REAR_TURN, AIM, DEPART, P2, CORNER, PARK)));
-        assertEquals(4, run.m.pulses);
-        assertEquals(24, feedSteps);
+        assertTrue(feedSteps > 0 && feedSteps * 20 <= SHOOT_MS);
+        assertEquals(PRELOAD, run.m.attempts);
         assertTrue(run.m.elapsed(run.now) < BUDGET);
     }
 
     @Test public void fastScrubPassesOnlyDuringPivot() {
-        Run run = new Run(new Approval(), .265 / 387.75);
+        Run run = new Run(.265 / 387.75);
         run.until(REAR_TURN);
         while (run.m.stage == REAR_TURN && Math.abs(run.m.output.frontLeft) < .2) run.step();
         assertEquals(REAR_TURN, run.m.stage);
