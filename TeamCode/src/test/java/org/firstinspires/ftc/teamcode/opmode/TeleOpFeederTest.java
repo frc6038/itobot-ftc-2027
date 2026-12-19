@@ -3,12 +3,15 @@ package org.firstinspires.ftc.teamcode.opmode;
 import static org.junit.Assert.*;
 
 import org.firstinspires.ftc.teamcode.auto.ShotLock;
+import org.firstinspires.ftc.teamcode.mechanisms.intake.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystemTest.Rig;
 import org.firstinspires.ftc.teamcode.vision.TargetObservation;
 import org.junit.Test;
 
 public class TeleOpFeederTest {
     private final Rig rig = new Rig();
+    private double intakePower;
+    private final IntakeSubsystem intake = new IntakeSubsystem(p -> intakePower = p, 1, 1, .1);
     private final ShotLock lock = new ShotLock("RED", 0, 1, 3);
 
     private static TargetObservation frame(int ms) {
@@ -30,10 +33,11 @@ public class TeleOpFeederTest {
             boolean still,
             int ms,
             boolean expected) {
-        assertEquals(
-                expected,
-                BaseTeleOp.commandFeeder(
-                        rig.shooter, request, lb, calibrated, target, still, ms * 1000000L));
+        boolean feeding = BaseTeleOp.commandFeeder(
+                rig.shooter, request, lb, calibrated, target, still, ms * 1000000L);
+        BaseTeleOp.commandIntake(intake, TeleOpProfile.COMPETITION, false, request, feeding);
+        assertEquals(expected, feeding);
+        assertEquals(expected ? 1 : 0, intakePower, 0);
         rig.assertFeed(expected);
     }
 

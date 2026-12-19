@@ -152,10 +152,6 @@ abstract class BaseTeleOp extends OpMode {
         boolean intakeOnly = lt > RobotConfig.Intake.TRIGGER_DEADBAND
                 && rt <= RobotConfig.Intake.TRIGGER_DEADBAND;
         boolean intakeAndFeed = rtOnly(lt, rt);
-        if (intake != null) {
-            intake.update(intakeOnly || intakeAndFeed ? 1.0 : 0.0, 0.0);
-            telemetry.addData("Intake commanded power", "%.2f", intake.getCommandedPower());
-        }
         boolean hardwareOk = intake != null && !liftInitFault && (lift == null || lift.fault().isEmpty());
         boolean request = profile.feederPower(hardwareOk && intakeAndFeed) > 0;
         boolean still = request && aiming && shotLock != null && shooter.gate.ready
@@ -164,6 +160,10 @@ abstract class BaseTeleOp extends OpMode {
         boolean feeding = profile == TeleOpProfile.LEGACY_POWER
                 ? shooter.feed(request)
                 : commandFeeder(shooter, request, assisted, shotLock, target, still, System.nanoTime());
+        if (intake != null) {
+            commandIntake(intake, profile, intakeOnly, intakeAndFeed, feeding);
+            telemetry.addData("Intake commanded power", "%.2f", intake.getCommandedPower());
+        }
         telemetry.addData("RT mode / feeding", "%s / %b", assisted ? "Assisted" : "Manual", feeding);
 
         if (profile == TeleOpProfile.COMPETITION) {
@@ -215,6 +215,12 @@ abstract class BaseTeleOp extends OpMode {
     static boolean rtOnly(double lt, double rt) {
         return rt > RobotConfig.Intake.TRIGGER_DEADBAND && rt <= 1
                 && lt >= 0 && lt <= RobotConfig.Intake.TRIGGER_DEADBAND;
+    }
+
+    static void commandIntake(IntakeSubsystem intake, TeleOpProfile profile, boolean intakeOnly,
+                              boolean rt, boolean feeding) {
+        boolean rtIntake = profile == TeleOpProfile.COMPETITION ? feeding : rt;
+        intake.update(intakeOnly || rtIntake ? 1.0 : 0.0, 0.0);
     }
 
     static boolean commandFeeder(ShooterSubsystem shooter, boolean request, boolean assisted,

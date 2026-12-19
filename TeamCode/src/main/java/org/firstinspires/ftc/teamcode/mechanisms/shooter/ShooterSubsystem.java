@@ -43,10 +43,6 @@ public final class ShooterSubsystem {
     private DcMotorEx coasting;
     private long lastSample, lastCurrent;
     private long legacyStarted;
-    private boolean safeStartup;
-    private long retryAt = -1;
-    private long startupTime;
-    private int startupPosition;
     private int rightDelta, acceptedTicks;
     private double leftCommand, rightCommand, feederCommand, sampledSpeed = Double.NaN;
 
@@ -58,8 +54,7 @@ public final class ShooterSubsystem {
     public String autoStatus() {
         return "shooterLeft=" + leftCommand + " shooterRight=" + rightCommand
                 + " shaftTps=" + sampledSpeed + " shaftTicks=" + ticks
-                + " shaftDelta=" + rightDelta + " feeder=" + feederCommand
-                + " startupResampled=" + (retryAt >= 0);
+                + " shaftDelta=" + rightDelta + " feeder=" + feederCommand;
     }
 
     private static final double LEGACY_POWER = 0.95;
@@ -138,14 +133,7 @@ public final class ShooterSubsystem {
         begin(Run.COMPETITION);
     }
 
-    /** SAFE AUTO uses the same controller, with a longer first velocity sampling interval. */
-    public void startSafeAuto() {
-        start();
-        safeStartup = run == Run.COMPETITION;
-        retryAt = -1;
-        startupTime = lastSample;
-        startupPosition = ticks;
-    }
+    public void startSafeAuto() { start(); }
 
     // Only ShooterTuning uses the non-competition runs. It cannot set arbitrary powers.
     void begin(Run next) {
@@ -173,7 +161,7 @@ public final class ShooterSubsystem {
             rightDelta = 0;
             ticks = acceptedTicks = right.getCurrentPosition();
             if (!Double.isFinite(speed)
-                    || speed < 0
+                    || speed < (next == Run.COMPETITION ? -20 : 0)
                     || next.controlled() && speed > 1.15 * controller.target
                     || next != Run.COMPETITION && speed != 0) {
                 trip("Unsafe starting shaft speed");
@@ -188,7 +176,7 @@ public final class ShooterSubsystem {
                 }
             }
             lastSample = clock.getAsLong();
-            gate.start(lastSample, ticks, run.controlled());
+            gate.start(lastSample, ticks, run.controlled(), run == Run.COMPETITION, speed);
             if (!gate.fault.isEmpty()) {
                 stop();
                 return;
@@ -270,37 +258,25 @@ public final class ShooterSubsystem {
                 trip("Feedback gap/clock");
                 return;
             }
-            // At 20 ticks/s a 15 ms sample can contain no whole tick. Use the
-            // observed TeleOp sampling interval until forward motion is established.
-            if (now - lastSample < (safeStartup ? 50 : 15)
-                    || (safeStartup && now < retryAt) || !readHardware(false)) return;
+            if (now - lastSample < 15 || !readHardware(false)) return;
             double speed = right.getVelocity();
             sampledSpeed = speed;
             ticks = right.getCurrentPosition();
             rightDelta = ticks - acceptedTicks;
             now = clock.getAsLong();
-            if (safeStartup && !gate.responsive && retryAt < 0 && now - startupTime < RESPONSE_MS
-                    && Double.isFinite(speed) && Math.abs(speed) <= 20
-                    && Math.abs((long)(ticks - startupPosition)) <= 1
-                    && (speed < 0 || rightDelta < 0)) {
-                // One near-rest sample may straddle a count boundary. Do not
-                // advance the position reference, startup deadline or power ramp.
-                // Wait for a new velocity interval, not just the next OpMode
-                // loop. The original freshness and response clocks keep running.
-                retryAt = now + 50;
-                setSharedPower(0);
-                return;
-            }
             gate.sample(now, speed, ticks);
             acceptedTicks = ticks;
-            if (gate.responsive && speed >= 100) safeStartup = false;
             if (!gate.fault.isEmpty()) {
                 stop();
                 return;
             }
             if (!gate.ready && feeding) feed(false);
             if (run.controlled()) {
-                setSharedPower(controller.step(now - lastSample, speed, battery, gate.responsive));
+                // Keep the signed sample. An isolated negative at rest suspends
+                // torque until the next sample without resetting either deadline.
+                if (speed < 0) setSharedPower(0);
+                else setSharedPower(controller.step(now - lastSample, speed, battery,
+                        gate.responsive, run == Run.COMPETITION));
             }
             lastSample = now;
         } catch (RuntimeException e) {
@@ -373,7 +349,7 @@ public final class ShooterSubsystem {
                 battery, leftAmps, rightAmps,
                 gate.ready, gate.recovering,
                 gate.peak, gate.readyMs, gate.recoveryMs,
-                gate.fault));
+                gate.fault) + " " + autoStatus());
     }
 
     public void show(Telemetry t) {
@@ -428,7 +404,6 @@ public final class ShooterSubsystem {
 
     public void stop() {
         run = Run.OFF;
-        safeStartup = false;
         requested = feeding = false;
         gate.stop();
         controller.reset();

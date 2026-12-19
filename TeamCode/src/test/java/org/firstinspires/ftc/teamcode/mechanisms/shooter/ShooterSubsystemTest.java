@@ -164,7 +164,7 @@ public class ShooterSubsystemTest {
         for (int ms = 20; ms <= 500; ms += 20) {
             rig.ms = ms;
             rig.shooter.update();
-            assertTrue(rig.r.power <= org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.PULSE_POWER + 1e-9);
+            assertTrue(rig.r.power <= org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.STARTUP_MAX_POWER + 1e-9);
             assertEquals(rig.r.power, rig.l.power, 0);
             assertEquals(0, rig.controller.integralVolts, 0);
             assertFalse(rig.shooter.feed(true));
@@ -375,6 +375,57 @@ public class ShooterSubsystemTest {
 
         rig.assertStopped();
         assertFalse(rig.shooter.feed(true));
+    }
+
+    @Test public void bothModesSurviveRecordedOneCountRollbackAndRampIntoRegulation() {
+        for (boolean auto : new boolean[]{false, true}) {
+            Rig rig = Rig.configured();
+            if (auto) rig.shooter.startSafeAuto();
+            else rig.shooter.start();
+            // AUTO 1797712154472 ended scoring at count 0, delta -1, speed -0.
+            // Main logged +20 immediately before failure. Later motion is simulated.
+            for (int ms = 50; ms <= 350; ms += 50) {
+                rig.ms = ms;
+                rig.r.position = ms == 150 ? 1 : 0;
+                rig.r.speed = ms == 150 ? 20 : -0.0;
+                rig.shooter.update();
+                rig.assertSpinning();
+                assertFalse(rig.shooter.gate.responsive);
+                assertFalse(rig.shooter.feed(true));
+                assertEquals(Math.min(.65, ms / 500.0), rig.r.power, 1e-9);
+            }
+            rig.ms = 400;
+            rig.r.position = 5;
+            rig.r.speed = 160;
+            rig.shooter.update();
+            assertTrue(rig.shooter.gate.responsive);
+            assertEquals(.75, rig.l.power, 1e-9);
+            for (int ms = 450; ms <= 800; ms += 50) rig.sample(ms, 3400);
+            assertTrue(rig.shooter.feed(true));
+            rig.assertSpinning();
+            rig.r.position--;
+            rig.ms = 820;
+            rig.shooter.update();
+            rig.assertStopped();
+        }
+    }
+
+    @Test public void signedStartupNoiseCannotHideReversalOrDisconnectedFeedback() {
+        for (int kind = 0; kind < 4; kind++) {
+            Rig rig = Rig.configured();
+            rig.r.speed = kind == 0 ? -20 : 0;
+            rig.shooter.start();
+            for (int ms = 25; ms <= 500 && rig.shooter.gate.fault.isEmpty(); ms += 25) {
+                rig.ms = ms;
+                if (kind == 1) rig.r.position--;
+                if (kind == 2) rig.r.speed = 3400;
+                if (kind == 3) rig.r.position = ms % 50 == 0 ? 0 : 1;
+                rig.shooter.update();
+                assertFalse(rig.shooter.feed(true));
+            }
+            assertTrue(rig.shooter.gate.fault.contains(kind < 2 ? "reversed" : "timeout"));
+            rig.assertStopped();
+        }
     }
 
     @Test public void safeAutoStartupNeedsForwardCountAndSpeedAfterOneNearZeroSample() {

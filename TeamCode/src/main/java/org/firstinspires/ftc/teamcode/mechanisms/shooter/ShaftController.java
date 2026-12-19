@@ -42,6 +42,10 @@ final class ShaftController {
     }
 
     double step(long elapsedMs, double tps, double volts, boolean responsive) {
+        return step(elapsedMs, tps, volts, responsive, false);
+    }
+
+    double step(long elapsedMs, double tps, double volts, boolean responsive, boolean competition) {
         if (!valid(false)
                 || !validVoltage(volts)
                 || !Double.isFinite(tps)
@@ -52,8 +56,9 @@ final class ShaftController {
 
         long dtMs = Math.min(50, elapsedMs);
         ramp = Math.min(1, ramp + (double) dtMs / RESPONSE_MS);
-        // Do not ramp past the single-motor test duty until the right count AND speed move.
-        if (!responsive) ramp = Math.min(ramp, PULSE_POWER / limit);
+        // Keep the same voltage ramp through breakaway. Diagnostic runs
+        // retain their single-motor cap. Neither path can jump to full duty.
+        if (!responsive) ramp = Math.min(ramp, (competition ? STARTUP_MAX_POWER : PULSE_POWER) / limit);
         double ceiling = limit * ramp * volts;
         double error = target - tps;
         double base = kF * target + kP * error;
@@ -63,8 +68,8 @@ final class ShaftController {
             throw new IllegalArgumentException("Invalid shaft control terms");
 
         // Integrate only toward the available voltage range, including the startup ramp.
-        if (delta > 0 && raw < ceiling) integralVolts += Math.min(delta, ceiling - raw);
-        if (delta < 0 && raw > 0) integralVolts += Math.max(delta, -raw);
+        if (responsive && delta > 0 && raw < ceiling) integralVolts += Math.min(delta, ceiling - raw);
+        if (responsive && delta < 0 && raw > 0) integralVolts += Math.max(delta, -raw);
         integralVolts = Math.max(-limit * volts, Math.min(limit * volts, integralVolts));
         feedforward = kF * target / volts;
         correction = (kP * error + integralVolts) / volts;

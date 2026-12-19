@@ -10,7 +10,8 @@ public final class SpeedGate {
     public String fault = "";
     long readyMs, recoveryMs;
     private long started, stable, off, last;
-    private int position;
+    private int position, origin;
+    private boolean competition, negativeSample;
     private boolean active, regulated, reached;
 
     SpeedGate(double target) {
@@ -28,7 +29,14 @@ public final class SpeedGate {
     }
 
     void start(long ms, int ticks, boolean regulated) {
+        start(ms, ticks, regulated, false, 0);
+    }
+
+    void start(long ms, int ticks, boolean regulated, boolean competition, double initialSpeed) {
         stop();
+        this.competition = competition;
+        negativeSample = initialSpeed < 0;
+        origin = ticks;
         if (!fault.isEmpty()) return;
         if (regulated && !validTarget(target)) {
             fail("Invalid shaft target");
@@ -54,10 +62,18 @@ public final class SpeedGate {
         speed = tps;
         int delta = ticks - position; // Signed counter rollover.
         position = ticks;
-        if (!Double.isFinite(tps) || tps < 0 || delta < 0) {
+        // 405ad36 reported 0 -> 1 -> 0 counts before breakaway. A single
+        // positive count must not arm the running-shaft stall interlock.
+        boolean starting = competition && !responsive;
+        int travel = ticks - origin;
+        boolean reverse = tps < 0 || delta < 0;
+        boolean jitter = starting && !negativeSample && travel >= -1 && travel <= 1
+                && delta >= -1 && tps >= -20 && tps <= 20;
+        if (!Double.isFinite(tps) || (reverse && !jitter)) {
             fail("Invalid/reversed right encoder");
             return;
         }
+        negativeSample = reverse;
         peak = Math.max(peak, tps);
         if (regulated && tps > 1.15 * target) {
             fail("Shaft overspeed");
@@ -68,6 +84,7 @@ public final class SpeedGate {
             fail("Right encoder startup timeout");
             return;
         }
+        if (starting && (travel < 3 || tps < 100 || delta <= 0)) return;
         if (delta == 0 || tps == 0) {
             if (responsive) fail("Right encoder lost/stalled");
             return;
