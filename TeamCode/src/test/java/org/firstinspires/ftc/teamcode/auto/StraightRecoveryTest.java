@@ -209,4 +209,41 @@ public class StraightRecoveryTest {
             assertTrue(Math.hypot(dx, dy) <= 40 * route.scale);
         }
     }
+
+    @Test public void recordedAccelerationReducesPowerBeforePersistentMismatchStopsDrive() {
+        // Hub session 1797709937945. Interpolate between the recorded P1 rows
+        // so the controller sees plausible sample spacing, not a 100+ ms loop gap.
+        int[][] rows = {
+            {313, 0, 0, 0}, {422, 0, 0, 0}, {530, 0, 0, 0}, {632, 0, 0, 0},
+            {739, 6, 6, 5}, {849, 20, 20, 18}, {963, 79, 59, 53}, {1062, 155, 105, 90}
+        };
+        long start = 1_000_000_000L;
+        mission = new SafeMission(new SafeMission.Approval(), SCALE, start);
+        sample(start + 313_000_000L, new int[3], 0);
+        double beforeSlip = 0, previous = 0;
+        for (int i = 1; i < rows.length; i++) {
+            int[] a = rows[i - 1], b = rows[i];
+            for (int n = 1; n <= 6; n++) {
+                int[] enc = new int[3];
+                for (int k = 0; k < 3; k++)
+                    enc[k] = a[k + 1] + (int)Math.round((b[k + 1] - a[k + 1]) * n / 6.0);
+                long time = start + a[0] * 1_000_000L + (b[0] - a[0]) * 1_000_000L * n / 6;
+                double dt = (time - now) * 1e-9;
+                sample(time, enc, 0);
+                double power = (mission.output.frontLeft + mission.output.frontRight) / 2;
+                assertTrue(power <= previous + 1.4 * dt + 1e-9);
+                assertTrue(Math.max(mission.output.frontLeft, mission.output.frontRight) <= .65);
+                previous = power;
+            }
+            if (b[0] == 849) beforeSlip = previous;
+            if (b[0] == 963) {
+                assertEquals(P1, mission.stage);
+                assertTrue(previous > 0 && previous < beforeSlip);
+            }
+        }
+        assertEquals(ABORT, mission.stage);
+        assertEquals("FL/RL mismatch", mission.reason);
+        assertSame(WheelSpeeds.STOP, mission.output);
+        assertEquals(1.0, MotionPrimitive.Turn.TURN_MAX_POWER, 0);
+    }
 }

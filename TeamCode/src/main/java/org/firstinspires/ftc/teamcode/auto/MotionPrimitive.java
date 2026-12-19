@@ -102,6 +102,11 @@ abstract class MotionPrimitive {
         private static final int MAX_ATTEMPTS = 2, MAX_SHORTFALL = 200;
         private static final long RECOVERY_NS = 3_000_000_000L;
         private static final double PRECISION_POWER = .55, PRECISION_TPS = 200;
+        // SAFE AUTO only. Session 1797709937945 went from 2 to 26 to 65
+        // ticks of left-wheel disagreement as the old ramp reached 83%.
+        private static final double SAFE_RISE = 1.4, SAFE_CAP = .65, SLIP_CAP = .32;
+        private static final int PAIR_WARNING = 8;
+        private int previousExcess;
         private double power, approachSpeed;
         private long recoveryStart;
         private double recoveryLimit;
@@ -163,7 +168,8 @@ abstract class MotionPrimitive {
                     && Math.abs(path.steering) > Math.toRadians(10))) return end("Path heading/travel limit");
             if (now - start >= (path == null ? 4_000_000_000L : 18_000_000_000L) || remaining < -100) return end("Travel limit");
             if (Math.abs(turn) > Math.toRadians(10)) return end("Heading limit");
-            if (Math.abs(travel[0] - travel[2]) > 60) return end("FL/RL mismatch");
+            int pairError = Math.abs(travel[0] - travel[2]);
+            if (pairError > 60) return end("FL/RL mismatch");
             for (int n : travel) if (sign * n < -5) return end("Reversed encoder");
             if (!braking && now - checkTime >= (checkTime == start ? 600_000_000L : 400_000_000L)) {
                 for (int i = 0; i < travel.length; i++) {
@@ -206,7 +212,18 @@ abstract class MotionPrimitive {
                 effort = Math.max(.15, effort) + .001 * Math.max(0, 250 - v);
                 if (v < 40 && remaining > 120) effort = MAX_POWER;
             }
-            double ramp = now == start ? 0 : power + 2.2 * Math.min(dt, .04);
+            boolean safeCruise = !precision && path != null && path.safeStraight();
+            double rise = safeCruise ? SAFE_RISE : 2.2;
+            double ramp = now == start ? 0 : power + rise * Math.min(dt, .04);
+            if (safeCruise) {
+                // Shed torque immediately on growing slip, even below the ceiling.
+                // A shrinking gap only releases the cap through the normal ramp.
+                int excess = Math.max(0, pairError - PAIR_WARNING);
+                cap = Math.max(SLIP_CAP, SAFE_CAP - .014 * excess);
+                if (excess > previousExcess)
+                    ramp = Math.min(power, Math.max(SLIP_CAP, power - .012 * (excess - previousExcess)));
+                previousExcess = excess;
+            }
             power = Math.min(ramp, Math.max(0, Math.min(cap, effort)));
             double headingError = path == null ? turn : remaining <= 40 ? 0 : -path.steering;
             double correction = Math.max(-.05, Math.min(.05, .7 * headingError));
