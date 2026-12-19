@@ -118,8 +118,18 @@ abstract class MotionPrimitive {
     }
 
     static final class Turn extends MotionPrimitive {
+        static final double TURN_MAX_POWER = .90;
+        private static final long STARTUP_TIMEOUT_NS = 1_500_000_000L;
+        private static final long RESPONSE_NS = 550_000_000L;
         final double angle;
-        private double checkpointYaw, demand, power;
+        double demand;
+        private double checkpointYaw, power;
+        private boolean moving, watching;
+
+        String watchdog() {
+            if (moving) return "RUNNING";
+            return watching ? "CHECKING" : "RAMP";
+        }
 
         Turn(double magnitudeRadians) {
             if (!(magnitudeRadians > 0 && magnitudeRadians <= Math.PI))
@@ -132,20 +142,32 @@ abstract class MotionPrimitive {
             double remaining = angle - sign * turn;
             if (now - start >= (angle > Math.PI / 2 ? 8_000_000_000L : 6_000_000_000L)) return end("Turn timeout");
             if (sign * turn < -.07 || remaining < -.18) return end("Turn direction or overshoot");
+            int missing = -1;
+            boolean wheelResponse = false;
             for (int i = 0; i < travel.length; i++) {
                 int direction = i == 1 ? sign : -sign;
                 if (direction * travel[i] < -5) return end("Reversed encoder " + i);
+                if (direction * (travel[i] - checkpoint[i]) < 2) missing = i;
+                if (direction * travel[i] > 12) wheelResponse = true;
             }
-            if (!braking && now - checkTime >= (checkTime == start ? 600_000_000L : 400_000_000L)) {
-                if (sign * (turn - checkpointYaw) < .01) return end("No IMU turn response");
-                for (int i = 0; i < travel.length; i++) {
-                    int direction = i == 1 ? sign : -sign;
-                    if (direction * (travel[i] - checkpoint[i]) < 2)
-                        return end("Stall or reversed encoder " + i);
-                    checkpoint[i] = travel[i];
+            boolean yawResponse = sign * (turn - checkpointYaw) >= .01;
+            if (!moving) {
+                if (now - start >= STARTUP_TIMEOUT_NS) return end("Turn startup timeout");
+                // Give the ramp a chance to overcome friction. Start earlier on partial motion.
+                if (!watching && (power >= .50 || yawResponse || wheelResponse)) {
+                    watching = true;
+                    checkTime = now;
                 }
-                checkpointYaw = turn;
-                checkTime = now;
+                if (yawResponse && missing < 0) {
+                    moving = true;
+                    checkpoint(now);
+                } else if (watching && now - checkTime >= RESPONSE_NS) {
+                    return end(!yawResponse ? "No IMU turn response" : "Stall or reversed encoder " + missing);
+                }
+            } else if (!braking && now - checkTime >= 400_000_000L) {
+                if (!yawResponse) return end("No IMU turn response");
+                if (missing >= 0) return end("Stall or reversed encoder " + missing);
+                checkpoint(now);
             }
 
             // Provisional rad/s profile. Slow down at 1.5 rad/s² and allow for brake lag.
@@ -157,16 +179,30 @@ abstract class MotionPrimitive {
                 state = "Settling";
             }
             if (braking) {
+                demand = power = 0;
+                if (!moving) return end("Unverified turn response");
                 if (now - stillSince >= 250_000_000L && Math.abs(rate) < .05)
                     return settle(Math.abs(remaining) <= Math.toRadians(3));
                 return WheelSpeeds.STOP;
             }
             double desired = Math.min(1.05, Math.sqrt(2 * 1.5 * remaining));
             demand += Math.max(-1.5 * dt, Math.min(1.8 * dt, desired - demand));
-            double effort = .16 + .11 * demand + .12 * (demand - rate);
-            power += Math.max(-1.2 * dt, Math.min(.75 * dt, effort - power));
-            power = Math.max(0, Math.min(.30, power));
+            // Provisional friction compensation. Discard the startup boost on breakaway.
+            boolean breakaway = !moving && !wheelResponse && !yawResponse;
+            double boost = !breakaway ? 0 : Math.min(.40, .45 * (now - start) * 1e-9);
+            double effort = .20 + boost + .16 * demand + .22 * (demand - rate);
+            double cap = Math.min(TURN_MAX_POWER, .22 + .75 * remaining);
+            cap = Math.min(cap, Math.max(0, TURN_MAX_POWER - .40 * Math.max(0, rate)));
+            if (!breakaway) cap = Math.min(cap, .55);
+            power += Math.max(-1.8 * dt, Math.min(dt, effort - power));
+            power = Math.max(0, Math.min(cap, Math.min(power, (now - start) * 1e-9)));
             return AutoDrive.mix(0, -sign * power);
+        }
+
+        private void checkpoint(long now) {
+            checkpointYaw = turn;
+            System.arraycopy(travel, 0, checkpoint, 0, travel.length);
+            checkTime = now;
         }
     }
 }

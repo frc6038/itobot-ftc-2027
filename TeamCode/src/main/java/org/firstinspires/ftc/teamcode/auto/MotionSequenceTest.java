@@ -96,6 +96,14 @@ public final class MotionSequenceTest extends OpMode {
                 leg.sign * leg.radians - m.turn, m.angularRate, m.speed,
                 m.travel[0], m.travel[1], m.travel[2],
                 output.frontLeft, output.frontRight, m.state);
+        if (m instanceof MotionPrimitive.Turn) {
+            MotionPrimitive.Turn turn = (MotionPrimitive.Turn) m;
+            msg += String.format(Locale.US,
+                    " demandRadS=%.4f remainingRad=%.5f power=%.4f startup=%s",
+                    leg.sign * turn.demand, turn.angle - leg.sign * turn.turn,
+                    Math.abs(output.frontLeft), turn.watchdog());
+            telemetry.addData("Turn watchdog", turn.watchdog());
+        }
         RobotLog.ii("ITOBOT_ODOMETRY", "MotionSequence " + msg);
         telemetry.addData("Scenario / step", "%s %d %s", sequence.scenario, sequence.index + 1, leg);
         telemetry.addData("Target / actual", "%.2f %.2f %s", target, actual, straight ? "ticks" : "rad");
