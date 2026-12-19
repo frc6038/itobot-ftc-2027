@@ -100,6 +100,12 @@ final class SafeMission {
         else if (!route.fault.isEmpty()) abort(route.fault);
     }
 
+    String straightStatus() {
+        if (!(motion instanceof MotionPrimitive.Straight)) return "";
+        return " phase=" + motion.state + " tps=" + motion.speed
+                + " signedRemainingTicks=" + route.signedLineTicks();
+    }
+
     boolean done() { return stage == ABORT || stage == COMPLETE; }
 
     void abort(String why) {

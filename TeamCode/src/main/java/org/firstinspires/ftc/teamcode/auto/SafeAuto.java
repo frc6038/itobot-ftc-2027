@@ -254,7 +254,7 @@ public final class SafeAuto extends OpMode {
                 + " elapsedMs=" + mission.elapsed(now) + " errorM=" + r.error + " target=" + t.identity
                 + " corrected=" + t.rangeMeters + "," + t.bearingRadians + " ageNs=" + (now - t.timestampNanos)
                 + " ready=" + (spinning && shooter.gate.ready) + " feed=" + mission.feed
-                + " attempts=" + mission.attempts + " reason=" + mission.reason);
+                + " attempts=" + mission.attempts + mission.straightStatus() + " reason=" + mission.reason);
         if (now - report >= 200_000_000L) {
             report = now;
             telemetry.addData("Stage / ms", "%s / %d", mission.stage, mission.elapsed(now));

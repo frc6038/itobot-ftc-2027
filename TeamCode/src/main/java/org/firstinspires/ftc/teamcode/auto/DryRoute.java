@@ -163,5 +163,17 @@ final class DryRoute {
         return next(null);
     }
 
+    boolean safeStraight() { return segment == null && !stationaryAcceptance; }
+
+    // SAFE legs are lines. The monotone path projection cannot report a rollback
+    // or a negative residual after crossing the endpoint plane.
+    double signedLineTicks() {
+        Pose from = SafeMission.POINTS[path - 1], to = SafeMission.POINTS[path];
+        double dx = (to.getX() - from.getX()) * Route.IN;
+        double dy = (to.getY() - from.getY()) * Route.IN;
+        return ((to.getX() * Route.IN - x) * dx + (to.getY() * Route.IN - y) * dy)
+                / (paths[path].length * scale);
+    }
+
     double remainingTicks() { return (paths[path].length - paths[path].distance) / scale; }
 }

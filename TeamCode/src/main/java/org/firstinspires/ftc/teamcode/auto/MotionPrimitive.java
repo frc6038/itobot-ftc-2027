@@ -97,11 +97,49 @@ abstract class MotionPrimitive {
         // observed equivalent deceleration 2237 ticks/s². Retain the 1700 margin.
         static final double CRUISE_TPS = 1200, DECEL = 1700;
         private static final double OBSERVED_PEAK_CENTER_TPS = 1675;
+        private static final int MAX_ATTEMPTS = 2, MAX_SHORTFALL = 200;
+        private static final long RECOVERY_NS = 3_000_000_000L;
+        private static final double PRECISION_POWER = .55, PRECISION_TPS = 200;
         private double power, approachSpeed;
+        private long recoveryStart;
+        private double recoveryLimit;
+        private final int[] approachStart = new int[3];
+        private int attempts;
         private final DryRoute path;
 
         Straight() { this(null); }
         Straight(DryRoute path) { this.path = path; }
+
+        private WheelSpeeds afterStop(long now, double remaining) {
+            // Even a short correction ending before the 400 ms watchdog must
+            // have received a forward response from each encoder.
+            if (attempts > 0) {
+                for (int i = 0; i < travel.length; i++)
+                    if (travel[i] - approachStart[i] < 2) return end("Recovery stall " + i);
+            }
+            if (Math.abs(remaining) <= 40)
+                return settle(path != null || Math.abs(turn) <= Math.toRadians(3));
+            // MEASURE and the original diagnostics remain single-shot.
+            if (path == null || !path.safeStraight()) return settle(false);
+            if (remaining < 0) return end("Endpoint overshoot");
+            if (remaining > MAX_SHORTFALL || attempts >= MAX_ATTEMPTS)
+                return end("Endpoint recovery limit");
+            if (Math.abs(path.steering) > Math.toRadians(10)) return end("Unsafe recovery heading");
+            if (attempts == 0) {
+                recoveryStart = now;
+                recoveryLimit = position + remaining + 40;
+            }
+            attempts++;
+            braking = false;
+            power = 0;
+            // Refresh only the per-wheel progress watchdog. Keep leg start, travel,
+            // yaw history and the original field endpoint across both attempts.
+            System.arraycopy(travel, 0, approachStart, 0, travel.length);
+            System.arraycopy(travel, 0, checkpoint, 0, travel.length);
+            checkTime = now;
+            state = "Precision approach " + attempts;
+            return WheelSpeeds.STOP;
+        }
 
         @Override
         WheelSpeeds control(long now, double dt) {
@@ -110,6 +148,15 @@ abstract class MotionPrimitive {
             double measured = (position - old) / dt;
             speed += dt / (.07 + dt) * (measured - speed);
             double remaining = path == null ? TARGET - sign * position : path.remainingTicks();
+            boolean precision = attempts > 0;
+            if (path != null && path.safeStraight() && (braking || precision))
+                remaining = path.signedLineTicks();
+            if (precision) {
+                if (now - recoveryStart >= RECOVERY_NS) return end("Endpoint recovery timeout");
+                if (position > recoveryLimit) return end("Endpoint recovery travel limit");
+                for (int i = 0; i < travel.length; i++)
+                    if (travel[i] - checkpoint[i] < -5) return end("Reversed recovery encoder " + i);
+            }
             if (path != null && (position > 5100 || !braking && remaining > 40
                     && Math.abs(path.steering) > Math.toRadians(10))) return end("Path heading/travel limit");
             if (now - start >= (path == null ? 4_000_000_000L : 18_000_000_000L) || remaining < -100) return end("Travel limit");
@@ -131,28 +178,38 @@ abstract class MotionPrimitive {
             approachSpeed += dt / (.025 + dt) * (sign * measured - approachSpeed);
             double approach = Math.max(v, approachSpeed);
             double brakeDistance = approach * approach / (2 * DECEL) + lead * approach;
-            if (!braking && remaining <= Math.max(4, brakeDistance)) {
+            if (!braking && remaining <= Math.max(4, brakeDistance + (precision ? 10 : 0))) {
                 braking = true;
                 stillSince = now;
                 state = "Settling";
             }
             if (braking) {
                 if (now - stillSince >= 250_000_000L)
-                    return settle(Math.abs(remaining) <= 40 && (path != null || Math.abs(turn) <= Math.toRadians(3)));
+                    return afterStop(now, remaining);
                 return WheelSpeeds.STOP;
             }
             // Aim below the stopping envelope. Torque follows measured speed error
             // in either direction, with extra breakaway effort only away from the end.
             double desired = Math.min(CRUISE_TPS, Math.sqrt(DECEL * (remaining - lead * approach)));
-            double effort = desired / OBSERVED_PEAK_CENTER_TPS + .6 * (desired - v) / CRUISE_TPS;
-            effort = Math.max(.15, effort) + .001 * Math.max(0, 250 - v);
-            if (v < 40 && remaining > 120) effort = MAX_POWER;
+            // At 200 ticks/s the existing stop model predicts 22-32 ticks of
+            // coast. Reserve another 10 ticks and shed breakaway effort on motion.
+            if (precision) desired = Math.min(desired, PRECISION_TPS);
+            double effort;
+            double cap = precision ? PRECISION_POWER : MAX_POWER;
+            if (precision) {
+                effort = .22 + .0012 * (desired - approach);
+                if (approach < 40) effort = cap;
+            } else {
+                effort = desired / OBSERVED_PEAK_CENTER_TPS + .6 * (desired - v) / CRUISE_TPS;
+                effort = Math.max(.15, effort) + .001 * Math.max(0, 250 - v);
+                if (v < 40 && remaining > 120) effort = MAX_POWER;
+            }
             double ramp = now == start ? 0 : power + 2.2 * Math.min(dt, .04);
-            power = Math.min(ramp, Math.min(MAX_POWER, effort));
+            power = Math.min(ramp, Math.max(0, Math.min(cap, effort)));
             double headingError = path == null ? turn : remaining <= 40 ? 0 : -path.steering;
             double correction = Math.max(-.05, Math.min(.05, .7 * headingError));
             correction = Math.copySign(Math.min(Math.abs(correction), power / 3), correction);
-            return AutoDrive.mix(sign * Math.min(power, MAX_POWER - Math.abs(correction)), correction);
+            return AutoDrive.mix(sign * Math.min(power, cap - Math.abs(correction)), correction);
         }
     }
 
