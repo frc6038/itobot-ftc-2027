@@ -55,27 +55,46 @@ public class OdometryTest {
 
     @Test
     public void rawCalibrationChecksRequiredDirectionsOnly() {
-        int[] zero = new int[4];
-        for (int key : new int[] {1, -1, 2, -2}) {
-            int left = 10 * Integer.signum(key);
-            int[] count = {left, Math.abs(key) == 2 ? -left : left, left, Integer.MIN_VALUE};
-            assertEquals("", OdometryCalibration.rawFault(zero, count, c.layout, key));
-            assertTrue(
-                    OdometryCalibration.rawFault(
-                                    zero,
-                                    new int[] {count[0], count[1], count[2], 0},
-                                    Calibration.Layout.FOUR_WHEEL_IMU,
-                                    key)
-                            .startsWith("RR"));
-            count[1] = 1;
-            assertTrue(
-                    OdometryCalibration.rawFault(zero, count, c.layout, key)
-                            .contains("FR insufficient"));
-            count[0] = -left;
-            assertTrue(
-                    OdometryCalibration.rawFault(zero, count, c.layout, key)
-                            .contains("FL reversed"));
+        for (int i = 0; i < 3; i++) {
+            for (int sign : new int[] {-1, 1}) {
+                assertEquals("", OdometryCalibration.rawFault(0, 10 * sign, i, sign * .2));
+                assertTrue(OdometryCalibration.rawFault(0, 1, i, sign).contains("insufficient"));
+                assertTrue(OdometryCalibration.rawFault(0, -10 * sign, i, sign).contains("reversed"));
+            }
         }
+    }
+
+    @Test
+    public void limitRequiresStationaryReleaseAndFreshPress() {
+        OdometryCalibration.Trials t = new OdometryCalibration.Trials();
+        t.update(0, 0, 0, false, true, false, 1);
+        t.update(1, 0, 0, false, true, true, 1);
+        assertEquals(.2, t.limit(), 0);
+        for (double limit : new double[] {.3, .4, .6, .8, 1, 1}) {
+            t.update(2, 0, 0, false, true, true, 0);
+            t.update(3, 0, 0, false, true, true, 1);
+            assertEquals(limit, t.limit(), 0);
+        }
+        t.update(4, 0, 0, false, true, true, 0);
+        t.update(5, 0, 0, false, true, true, -1);
+        assertEquals(.8, t.limit(), 0);
+    }
+
+    @Test
+    public void trialStopsAndRequiresNeutralRelease() {
+        OdometryCalibration.Trials t = new OdometryCalibration.Trials();
+        assertSame(WheelSpeeds.STOP, t.update(0, 1, 0, true, false, true, 0));
+        t.update(1, 0, 0, false, true, true, 0);
+        WheelSpeeds w = t.update(2, 1, 1, true, false, true, 1);
+        AutoDrive.check(w);
+        assertEquals(.2, w.frontLeft, 0);
+        assertEquals(0, w.frontRight, 0);
+        assertSame(WheelSpeeds.STOP, t.update(3, 1, 0, false, false, false, 0));
+        assertSame(WheelSpeeds.STOP, t.update(4, 1, 0, true, false, false, 0));
+        t.update(5, 0, 0, false, true, true, 0);
+        assertEquals(-.2, t.update(6, -1, 0, true, false, true, 0).frontRight, 0);
+        assertSame(WheelSpeeds.STOP, t.update(1500000006L, -1, 0, true, false, false, 0));
+        assertSame(WheelSpeeds.STOP, t.update(1500000007L, -1, 0, true, false, false, 0));
     }
 
     @Test

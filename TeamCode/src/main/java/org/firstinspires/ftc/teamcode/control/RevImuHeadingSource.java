@@ -14,6 +14,8 @@ public final class RevImuHeadingSource implements HeadingSource {
     private long lastAcquisition, lastChange;
     private double lastYaw, yawRate = Double.NaN;
 
+    public double yawRateRadiansPerSecond() { return yawRate; }
+
     public boolean settledForShot() {
         return Double.isFinite(checkedHeadingRadians(System.nanoTime()))
                 && Math.abs(yawRate) < Math.toRadians(5);

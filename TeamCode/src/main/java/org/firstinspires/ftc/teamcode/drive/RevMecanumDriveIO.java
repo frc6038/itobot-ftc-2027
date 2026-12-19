@@ -4,6 +4,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.util.MathUtil;
 import org.firstinspires.ftc.teamcode.safety.CollisionGuard;
@@ -52,6 +53,8 @@ public final class RevMecanumDriveIO implements DriveIO {
         if (values.length != 3 && values.length != 4) throw new IllegalArgumentException("Encoder layout");
         for (int i = 0; i < values.length; i++) values[i] = motors[i].getCurrentPosition();
     }
+
+    public double currentAmps(int i) { return motors[i].getCurrent(CurrentUnit.AMPS); }
 
     public double velocity(int i) { return motors[i].getVelocity(); }
 
