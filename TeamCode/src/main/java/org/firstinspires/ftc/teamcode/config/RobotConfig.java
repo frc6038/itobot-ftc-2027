@@ -3,6 +3,8 @@ package org.firstinspires.ftc.teamcode.config;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.DcMotor;
 
+import org.firstinspires.ftc.teamcode.vision.VisionMount;
+
 /** One deliberately visible place for robot-specific names, polarity, mounting, and tuning. */
 public final class RobotConfig {
     private RobotConfig() {
@@ -107,6 +109,12 @@ public final class RobotConfig {
 
     public static final class Vision {
         public static final String CAMERA_NAME = "Webcam 1";
+        // New minus previous camera position, FTC robot frame (right, forward, up), metres.
+        public static final double CAMERA_DX_M = 0, CAMERA_DY_M = -.12, CAMERA_DZ_M = .12;
+        // Absolute planar mounts refer to the PREVIOUS camera and the rear launcher.
+        // Legacy bearing trims below are not mounting measurements.
+        public static final VisionMount CAMERA_MOUNT = VisionMount.UNKNOWN;
+        public static final VisionMount SHOOTER_MOUNT = VisionMount.UNKNOWN;
         // Initial tuning assumes an upright camera pointing along the launch direction.
         public static final double AIM_KP = 2.5;
         public static final double AIM_MIN_TURN = 0.22;

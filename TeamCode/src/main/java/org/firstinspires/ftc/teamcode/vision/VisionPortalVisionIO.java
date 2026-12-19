@@ -10,6 +10,7 @@ import org.firstinspires.ftc.vision.VisionPortal;
 import org.firstinspires.ftc.vision.apriltag.AprilTagClusterDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
+import org.firstinspires.ftc.vision.apriltag.AprilTagPoseFtc;
 import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
 
 import java.util.List;
@@ -19,6 +20,10 @@ public final class VisionPortalVisionIO implements VisionSystem {
     private static final double INCHES_TO_METERS = 0.0254;
     private final AprilTagProcessor aprilTagProcessor;
     private final VisionPortal visionPortal;
+
+    public boolean streaming() {
+        return visionPortal.getCameraState() == VisionPortal.CameraState.STREAMING;
+    }
 
     public VisionPortalVisionIO(HardwareMap hardwareMap) {
         this(hardwareMap, RobotConfig.Vision.CAMERA_NAME);
@@ -41,11 +46,7 @@ public final class VisionPortalVisionIO implements VisionSystem {
                 continue;
             }
             // Target-relative only: never convert tag pose into a field-absolute robot pose.
-            return new TargetObservation(true, identityOf(detection),
-                    detection.ftcPose.range * INCHES_TO_METERS,
-                    Math.toRadians(detection.ftcPose.bearing),
-                    Math.toRadians(detection.ftcPose.yaw),
-                    detection.frameAcquisitionNanoTime);
+            return observation(detection, identityOf(detection));
         }
         return TargetObservation.NONE;
     }
@@ -84,16 +85,24 @@ public final class VisionPortalVisionIO implements VisionSystem {
                     || !Double.isFinite(detection.ftcPose.bearing)) {
                 continue;
             }
-            TargetObservation candidate = new TargetObservation(true, name,
-                    detection.ftcPose.range * INCHES_TO_METERS,
-                    Math.toRadians(detection.ftcPose.bearing),
-                    Math.toRadians(detection.ftcPose.yaw), detection.frameAcquisitionNanoTime);
+            TargetObservation candidate = observation(detection, name);
             if (!candidate.isFresh(nowNanos, RobotConfig.Vision.MAX_TARGET_AGE_NANOS)) continue;
             // A single HIVE cannot have two upward cells. Do not guess during a tip.
             if (best.visible) return TargetObservation.NONE;
             best = candidate;
         }
         return best;
+    }
+
+    private static TargetObservation observation(AprilTagDetection detection, String name) {
+        AprilTagPoseFtc p = detection.ftcPose;
+        double coverage = detection instanceof AprilTagClusterDetection
+                ? ((AprilTagClusterDetection) detection).percentClusterFound : Double.NaN;
+        // Preserve SDK range, bearing and yaw for existing TeleOp and scoring consumers.
+        return TargetObservation.camera(name, p.range * INCHES_TO_METERS,
+                Math.toRadians(p.bearing), Math.toRadians(p.yaw), detection.frameAcquisitionNanoTime,
+                coverage, p.x * INCHES_TO_METERS, p.y * INCHES_TO_METERS, p.z * INCHES_TO_METERS,
+                Math.toRadians(p.elevation));
     }
 
     private static String identityOf(AprilTagDetection detection) {

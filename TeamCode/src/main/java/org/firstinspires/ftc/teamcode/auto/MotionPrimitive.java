@@ -124,7 +124,8 @@ abstract class MotionPrimitive {
         final double angle;
         double demand;
         private double checkpointYaw, power;
-        private boolean moving, watching;
+        private boolean moving, watching, trimmed;
+        private int trimSign;
         private static final double TOLERANCE = Math.toRadians(3);
         private static final long RECOVERY_NS = 320_000_000L;
         private long slowSince = -1, recoveryStart;
@@ -156,6 +157,30 @@ abstract class MotionPrimitive {
                 if (direction * travel[i] < -5) return end("Reversed encoder " + i);
                 if (direction * (travel[i] - checkpoint[i]) < 2) missing = i;
                 if (direction * travel[i] > 12) wheelResponse = true;
+            }
+            if (trimSign != 0) {
+                double error = trimSign * (sign * angle - turn);
+                double rate = Math.max(0, trimSign * angularRate);
+                for (int i = 0; i < travel.length; i++) {
+                    int delta = (i == 1 ? trimSign : -trimSign) * (travel[i] - checkpoint[i]);
+                    if (delta < -5) return end("Reversed trim encoder " + i);
+                    if (now - checkTime >= 400_000_000L && delta < 2) return end("Trim stall " + i);
+                }
+                double progress = trimSign * (turn - checkpointYaw);
+                if (progress < -.01) return end("Wrong trim direction");
+                if (now - checkTime >= 400_000_000L && progress < .01)
+                    return end("No IMU trim response");
+                if (error <= .035 + .05 * rate || rate > .35) {
+                    trimSign = 0;
+                    stillSince = now;
+                    state = "Settling after trim";
+                    demand = power = 0;
+                    return WheelSpeeds.STOP;
+                }
+                if (now - checkTime >= 500_000_000L) return end("Trim timeout");
+                demand = sign * trimSign * Math.min(.25, 4 * error);
+                power = Math.min(.44, (now - checkTime) * 1.3e-9);
+                return AutoDrive.mix(0, -trimSign * power);
             }
             boolean yawResponse = sign * (turn - checkpointYaw) >= .01;
             if (!moving) {
@@ -190,8 +215,14 @@ abstract class MotionPrimitive {
             if (braking) {
                 demand = power = 0;
                 if (!moving) return end("Unverified turn response");
-                if (now - stillSince >= 250_000_000L && Math.abs(rate) < .05)
-                    return settle(Math.abs(remaining) <= TOLERANCE);
+                if (now - stillSince >= 250_000_000L && Math.abs(rate) < .05) {
+                    if (Math.abs(remaining) <= TOLERANCE) return settle(true);
+                    if (trimmed || Math.abs(remaining) > Math.toRadians(6)) return settle(false);
+                    trimmed = true;
+                    trimSign = remaining > 0 ? sign : -sign;
+                    checkpoint(now);
+                    state = "Final trim";
+                }
                 return WheelSpeeds.STOP;
             }
             if (moving && recovery == Recovery.AVAILABLE) {

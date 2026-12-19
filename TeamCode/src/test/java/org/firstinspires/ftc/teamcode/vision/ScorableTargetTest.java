@@ -31,6 +31,7 @@ public class ScorableTargetTest {
         AprilTagDetection blueUp = cluster(38, 0, 20, 0, NOW);
         TargetObservation red = select(Arrays.asList(redDown, blueUp, redUp), "RED", NOW);
         assertEquals("RED AUDIENCE", red.identity);
+        assertEquals(50, red.coveragePercent, 0);
         assertEquals(1.016, red.rangeMeters, 1e-9);
         assertEquals(Math.toRadians(-10), red.bearingRadians, 1e-9);
         assertEquals("BLUE AUDIENCE", select(Arrays.asList(redUp, blueUp), "BLUE", NOW).identity);
@@ -59,5 +60,42 @@ public class ScorableTargetTest {
                                 "RED",
                                 NOW)
                         .visible);
+    }
+
+    @Test
+    public void preserveSdkPoseAndTranslateRawCartesianCoordinatesExactlyOnce() {
+        AprilTagDetection detection = new AprilTagClusterDetection(80, library.lookupCluster(30),
+                DistanceUnit.INCH, new AprilTagPoseFtc(12, 16, -4, 7, 0, 0, 20, -36.87, -14.04),
+                null, null, NOW);
+        TargetObservation raw = select(Arrays.asList(detection), "RED", NOW);
+        assertEquals(.508, raw.rangeMeters, 1e-9);
+        assertEquals(Math.toRadians(-36.87), raw.bearingRadians, 1e-9);
+        assertEquals(Math.toRadians(-14.04), raw.elevationRadians, 1e-9);
+        TargetObservation old = VisionMount.previousCamera(raw);
+        assertEquals(.3048, old.xMeters, 1e-9);
+        assertEquals(.5264, old.yMeters, 1e-9);
+        assertEquals(.0184, old.zMeters, 1e-9);
+        assertEquals(Math.hypot(.3048, .5264), old.rangeMeters, 1e-9);
+        assertEquals(Math.atan2(-.3048, .5264), old.bearingRadians, 1e-9);
+        assertEquals(Math.atan2(.0184, old.rangeMeters), old.elevationRadians, 1e-9);
+        assertEquals(raw.yawRadians, old.yawRadians, 0);
+        assertEquals(raw.identity, old.identity);
+        assertEquals(raw.timestampNanos, old.timestampNanos);
+        assertEquals(.4064, raw.yMeters, 1e-9);
+        assertFalse(VisionMount.previousCamera(old).visible);
+    }
+
+    @Test
+    public void heightDoesNotChangeHorizontalDistanceOrBearing() {
+        for (double height : new double[]{-.5, 0, .7}) {
+            TargetObservation raw = TargetObservation.camera("RED SCORING", 1, 0, .2, NOW,
+                    50, 0, 1, height, Math.atan2(height, 1));
+            TargetObservation old = VisionMount.previousCamera(raw);
+            assertEquals(1.12, old.rangeMeters, 1e-9);
+            assertEquals(0, old.bearingRadians, 1e-9);
+            assertEquals(Math.atan2(height + .12, 1.12), old.elevationRadians, 1e-9);
+        }
+        assertFalse(VisionMount.previousCamera(TargetObservation.camera("RED SCORING",
+                1, 0, .2, NOW, 50, 0, 1, Double.NaN, 0)).visible);
     }
 }
