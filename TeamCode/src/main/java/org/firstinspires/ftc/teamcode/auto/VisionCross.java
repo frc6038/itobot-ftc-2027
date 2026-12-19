@@ -19,13 +19,14 @@ final class VisionCross {
     final String id;
     final VisionMount camera, shooter;
     final Frame frame;
+    static final double MIN_CAPTURE = .3, MAX_CAPTURE = 5;
     final double desiredRange;
     State state = State.CAMERA_WAIT;
     private static final long FRAME_TIMEOUT = 250_000_000L;
     private long cameraStart, stableSince, firstCapture, lastCapture;
     private int captures;
     long readyAt;
-    boolean cameraFailed, targetFailed;
+    boolean cameraFailed, targetFailed, allowScrub;
 
     private WheelSpeeds targetFailure(String why) {
         targetFailed = true;
@@ -203,7 +204,7 @@ final class VisionCross {
         if (output.frontLeft * output.frontRight < 0
                 && Math.signum(output.frontLeft) * AngleMath.normalizeRadians(yaw - commandYaw) > .04)
             return abort("Wrong vision turn direction");
-        if (Math.abs(pair) > 1500 * dt + 4) return abort("FL/RL mismatch");
+        if ((!allowScrub || rotation == null) && Math.abs(pair) > 1500 * dt + 4) return abort("FL/RL mismatch");
         if (route.dry != null) {
             route.dry.sample(ticks, heading);
             if (!route.dry.fault.isEmpty()) return abort(route.dry.fault);
@@ -220,8 +221,8 @@ final class VisionCross {
         if (!raw.isFresh(now, Vision.MAX_TARGET_AGE_NANOS) || raw.timestampNanos < lastFrame
                 || lastFrame != 0 && raw.timestampNanos - lastFrame > Vision.MAX_TARGET_AGE_NANOS)
             return targetFailure("Stale or reordered frame");
-        if (!corrected.visible || raw.rangeMeters < .3 || raw.rangeMeters > 5
-                || corrected.rangeMeters < .3 || corrected.rangeMeters > 5
+        if (!corrected.visible || raw.rangeMeters < MIN_CAPTURE || raw.rangeMeters > MAX_CAPTURE
+                || corrected.rangeMeters < MIN_CAPTURE || corrected.rangeMeters > MAX_CAPTURE
                 || Math.abs(corrected.bearingRadians) > Math.toRadians(30))
             return targetFailure("Invalid target or outside capture limits");
         boolean fresh = raw.timestampNanos > lastFrame;
@@ -257,7 +258,7 @@ final class VisionCross {
                 }
                 if (now - stillSince < 150_000_000L || !fresh || lastFrame < stillSince)
                     return WheelSpeeds.STOP;
-                if (++corrections > 5) return abort("Vision correction limit");
+                if (++corrections > 5) return targetFailure("Vision correction limit");
                 checkpoint(now, ticks);
             }
             if (now - checkTime >= 600_000_000L) {
@@ -309,11 +310,11 @@ final class VisionCross {
             if (lastFrame - candidateFrame < confirmation || now - stillSince < 150_000_000L)
                 return WheelSpeeds.STOP;
             int direction = bearing > 0 ? 1 : -1;
-            if (++turns > 3 || ++corrections > 5) return abort("Vision correction limit");
+            if (++turns > 3 || ++corrections > 5) return targetFailure("Vision correction limit");
             if (previousDirection != 0 && Math.abs(bearing) >= previousMagnitude - Math.toRadians(1))
-                return abort("No vision alignment progress");
+                return targetFailure("No vision alignment progress");
             if (previousDirection != 0 && direction != previousDirection) {
-                if (reversed) return abort("Vision reversal limit");
+                if (reversed) return targetFailure("Vision reversal limit");
                 reversed = true;
             }
             previousMagnitude = Math.abs(bearing);
@@ -321,6 +322,7 @@ final class VisionCross {
             candidateFrame = 0;
             checkpoint(now, ticks);
             rotation = MotionPrimitive.Turn.forVision(now, ticks, yaw, bearing);
+            rotation.allowScrub = allowScrub;
             return WheelSpeeds.STOP;
         }
         WheelSpeeds wheels = rotation.followBearing(now, ticks, yaw, bearing);

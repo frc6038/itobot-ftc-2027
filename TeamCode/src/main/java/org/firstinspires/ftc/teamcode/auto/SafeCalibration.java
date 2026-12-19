@@ -58,11 +58,19 @@ final class SafeCalibration {
                 }
                 return;
             }
+            if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory())
+                throw new IOException("Session folder unavailable");
             File[] files = directory.listFiles((dir, name) -> name.endsWith(".log"));
             if (files == null) throw new IOException("Session folder unavailable");
             Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
             for (File file : files) if (recover(file)) return;
-            reject("No started MEASURE session or saved drive profile");
+            // Fresh installation only. Never override a damaged or interrupted trial.
+            // e39b535 session 1797706559123 recorded this exact persistent profile.
+            source = "1797704248041-28dd98c7-b047-48a8-ad24-6bddd39b149d.log";
+            mm = REPORTED_MM;
+            ticks = 387.75;
+            validate();
+            pendingImport = reason.isEmpty();
         } catch (IOException | NumberFormatException e) {
             reject("Calibration read failed: " + e.getMessage());
         }

@@ -176,7 +176,7 @@ public class StraightRecoveryTest {
         assertEquals("Recovery stall 1", mission.reason);
     }
 
-    @Test public void point2AndParkKeepTheirOwnAbsoluteEndpoints() {
+    @Test public void point2AndParkKeepTheirOwnLegEndpoints() {
         for (SafeMission.Stage leg : new SafeMission.Stage[]{P2, PARK}) {
             SafeMissionTest.Run run = new SafeMissionTest.Run(SafeMission.Mode.DRIVE);
             run.until(leg);
@@ -193,11 +193,16 @@ public class StraightRecoveryTest {
             assertEquals(leg, run.m.stage);
             assertTrue(run.m.straightStatus(), run.m.straightStatus().contains("Settling"));
             assertTrue(run.m.route.signedLineTicks() > 40);
+            // Short coast after braking keeps both relative legs inside the 200 tick recovery bound.
+            run.l += 10;
+            run.r += 10;
+            run.step();
+            assertTrue(run.m.route.signedLineTicks() <= 200);
             run.ticksPerStep = 20;
             for (int i = 0; i < 15; i++) run.step();
             assertTrue(run.m.straightStatus(), run.m.straightStatus().contains("Precision approach"));
             while (run.m.stage == leg) run.step();
-            assertEquals(run.m.reason, leg == P2 ? CORNER : FINAL_HEADING, run.m.stage);
+            assertEquals(run.m.reason, leg == P2 ? CORNER : COMPLETE, run.m.stage);
             DryRoute route = run.m.route;
             int endpoint = leg == P2 ? 2 : 3;
             double dx = route.x - SafeMission.POINTS[endpoint].getX() * Route.IN;

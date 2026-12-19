@@ -28,9 +28,10 @@ final class DryRoute {
     final double scale;
     private final PedroBridge[] paths;
     private final int[] previous = new int[3];
-    private boolean stationaryAcceptance;
     private boolean localized, driven, finalPivot, pivoting;
     private double previousYaw, pivotX, pivotY;
+    double frontCommonTicks, peakCommonTicks;
+    private final int[] pivotTravel = new int[3];
     int path, direction = 1;
     double x, y, heading, progress, error, steering;
     String fault = "";
@@ -41,15 +42,14 @@ final class DryRoute {
     }
 
     // Continuous SAFE route. Retain one encoder history even while aiming at P1.
-    DryRoute(double scale, boolean acceptance) {
+    DryRoute(double scale) {
         this.scale = scale;
         segment = null;
-        stationaryAcceptance = acceptance;
         path = 1;
-        Pose origin = SafeMission.POINTS[acceptance ? 1 : 0];
+        Pose origin = SafeMission.POINTS[0];
         x = origin.getX() * Route.IN;
         y = origin.getY() * Route.IN;
-        heading = acceptance ? SafeMission.REAR : origin.getHeading();
+        heading = origin.getHeading();
         paths = new PedroBridge[4];
         for (int i = 1; i <= 3; i++) {
             paths[i] = new PedroBridge(SafeMission.line(i));
@@ -59,11 +59,19 @@ final class DryRoute {
     }
 
     void advance() {
+        // Start each SAFE line in its own local frame. The incoming endpoint
+        // and scrub are uncertain, so never steer back to an inferred global pose.
+        x = SafeMission.POINTS[path].getX() * Route.IN;
+        y = SafeMission.POINTS[path].getY() * Route.IN;
         path++;
         project();
     }
 
     void monitorPivot(boolean enabled) {
+        if (enabled) {
+            frontCommonTicks = 0;
+            java.util.Arrays.fill(pivotTravel, 0);
+        }
         pivoting = enabled;
         pivotX = x;
         pivotY = y;
@@ -96,16 +104,37 @@ final class DryRoute {
             double dh = normalizeRadians(yaw - previousYaw);
             double ds = MotionPrimitive.forwardTicks(ticks[0] - previous[0],
                     ticks[1] - previous[1], ticks[2] - previous[2]) * scale * EncoderPose.sinc(dh / 2);
-            x += ds * Math.cos(heading + dh / 2);
-            y += ds * Math.sin(heading + dh / 2);
+            if (segment == null && pivoting) {
+                // Wheel scrub is not field translation. Use front common motion only
+                // as a veto, including coast and vision, never as measured XY.
+                frontCommonTicks += ((ticks[0] - previous[0]) + (double)(ticks[1] - previous[1])) / 2;
+                peakCommonTicks = Math.max(peakCommonTicks, Math.abs(frontCommonTicks));
+                int max = 0;
+                for (int i = 0; i < 3; i++) {
+                    pivotTravel[i] += Math.abs(ticks[i] - previous[i]);
+                    max = Math.max(max, pivotTravel[i]);
+                }
+                // Policy bounds, not a model of centre displacement. Allow front
+                // speed asymmetry on long pivots, cap both common and total travel.
+                double front = (pivotTravel[0] + pivotTravel[1]) * .5;
+                if (Math.abs(frontCommonTicks) > Math.min(180, 40 + .06 * front))
+                    fault = "Pivot front common travel";
+                else if (max > 3000) fault = "Pivot wheel travel";
+                else if (max > 120) {
+                    for (int i = 0; i < 3; i++)
+                        if (pivotTravel[i] * 6 < max) fault = "Pivot stalled encoder " + i;
+                }
+            } else {
+                x += ds * Math.cos(heading + dh / 2);
+                y += ds * Math.sin(heading + dh / 2);
+            }
             heading = normalizeRadians(heading + dh);
         }
         System.arraycopy(ticks, 0, previous, 0, 3);
         previousYaw = yaw;
         localized = true;
-        if (stationaryAcceptance) error = paths[path].endDistance(x, y);
-        else project();
-        if (pivoting && Math.hypot(x - pivotX, y - pivotY) > 40 * scale)
+        project();
+        if (segment != null && pivoting && Math.hypot(x - pivotX, y - pivotY) > 40 * scale)
             fault = "Pivot displacement outside tolerance: inspect FL/RL";
     }
 
@@ -163,7 +192,7 @@ final class DryRoute {
         return next(null);
     }
 
-    boolean safeStraight() { return segment == null && !stationaryAcceptance; }
+    boolean safeStraight() { return segment == null; }
 
     // SAFE legs are lines. The monotone path projection cannot report a rollback
     // or a negative residual after crossing the endpoint plane.

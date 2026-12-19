@@ -23,6 +23,10 @@ public final class RevIntakeIO implements IntakeIO {
         );
     }
 
+    public boolean channelReady() {
+        return motor.isMotorEnabled() && motor.getMode() == DcMotor.RunMode.RUN_WITHOUT_ENCODER;
+    }
+
     @Override
     public void setPower(double power) {
         double safePower = Double.isFinite(power)

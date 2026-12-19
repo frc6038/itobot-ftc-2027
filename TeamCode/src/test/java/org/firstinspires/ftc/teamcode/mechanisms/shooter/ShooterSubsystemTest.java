@@ -61,7 +61,7 @@ public class ShooterSubsystemTest {
     /** Synthetic plant and gains only. Left feedback remains at zero. */
     public static final class Rig {
         final Motor l = new Motor(), r = new Motor(), f = new Motor();
-        final ShaftController controller = new ShaftController(1000, .006, .002, .001, .8);
+        final ShaftController controller;
         int ms;
         double voltage = 12;
         public final ShooterSubsystem shooter;
@@ -72,6 +72,21 @@ public class ShooterSubsystemTest {
         }
 
         Rig(boolean disabled, boolean validated, double leftMax, double rightMax) {
+            this(disabled, validated, leftMax, rightMax, new ShaftController(1000, .006, .002, .001, .8));
+        }
+
+        public static Rig configured() {
+            return new Rig(false, ShooterSubsystem.approved(), Double.NaN, Double.NaN, ShaftController.configured());
+        }
+
+        public void assertSpinning() {
+            assertTrue(l.power > 0);
+            assertEquals(l.power, r.power, 0);
+            assertEquals(0, l.reads);
+        }
+
+        private Rig(boolean disabled, boolean validated, double leftMax, double rightMax, ShaftController controller) {
+            this.controller = controller;
             shooter =
                     new ShooterSubsystem(
                             l.mock(),

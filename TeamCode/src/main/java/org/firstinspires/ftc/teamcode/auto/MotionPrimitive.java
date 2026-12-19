@@ -13,7 +13,7 @@ abstract class MotionPrimitive {
     private long last;
     long start, stillSince, checkTime;
     private boolean initialized;
-    boolean braking, settled;
+    boolean braking, settled, allowScrub;
     int sign;
     double angularRate;
     boolean done, ready;
@@ -49,12 +49,14 @@ abstract class MotionPrimitive {
             int delta = ticks[i] - prior[i];
             prior[i] = ticks[i];
             if (Math.abs((long) delta) > 2800 * dt + 2) return end("Encoder jump " + i);
+            if (allowScrub && !braking && sign != 0 && (i == 1 ? sign : -sign) * delta < -5)
+                return end("Reversed encoder " + i);
             if (i == 0) pairDelta += delta;
             if (i == 2) pairDelta -= delta;
             if (delta != 0) stillSince = now;
             if (sign != 0) travel[i] += delta;
         }
-        if (Math.abs(pairDelta) > 1500 * dt + 4) return end("FL/RL rate mismatch");
+        if (!allowScrub && Math.abs(pairDelta) > 1500 * dt + 4) return end("FL/RL rate mismatch");
         if (sign == 0) {
             ready = now - stillSince >= 250_000_000L;
             state = ready ? "Ready: hold LB+RB + up/down" : "Release controls and wait still";
@@ -272,7 +274,9 @@ abstract class MotionPrimitive {
             for (int i = 0; i < travel.length; i++) {
                 int direction = i == 1 ? sign : -sign;
                 if (direction * travel[i] < -5) return end("Reversed encoder " + i);
-                if (direction * (travel[i] - checkpoint[i]) < 2) missing = i;
+                int advance = direction * (travel[i] - checkpoint[i]);
+                if (allowScrub && trimSign == 0 && !braking && advance < -5) return end("Reversed encoder " + i);
+                if (advance < 2) missing = i;
                 if (direction * travel[i] > 12) wheelResponse = true;
             }
             if (trimSign != 0) {

@@ -81,7 +81,10 @@ public class SafeCalibrationTest {
 
     @Test public void newTrialRequiresConfirmationAfterStop() {
         SafeCalibration c = load();
-        assertTrue(c.reason.contains("No started"));
+        assertTrue(c.pendingImport);
+        assertEquals(0.0006834300451321728, c.scale, 0);
+        assertTrue(c.save(265));
+        assertEquals(c.scale, load().scale, 0);
         assertTrue(c.begin("new"));
         MotionPrimitive.Straight m = new MotionPrimitive.Straight();
         long ns = 1_000_000_000L;
