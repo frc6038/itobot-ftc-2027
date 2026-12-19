@@ -28,7 +28,6 @@ public class TimedRouteTest {
         final int[] ticks = new int[3];
         double yaw = 2.5, bearing;
         String id = "RED SCORING";
-        boolean ready = true;
         int starts;
 
         void step() {
@@ -44,7 +43,7 @@ public class TimedRouteTest {
             TargetObservation raw = id == null ? TargetObservation.NONE : TargetObservation.camera(
                     id, Math.hypot(x, y), Math.atan2(-x, y), 0, now - frameAge, 80, x, y, 0, 0);
             if (before.spinning()) rig.sample((int)((now - spin) / MS), 0);
-            route.step(now, ticks, yaw, raw, ready && rig.shooter.readyToFeed());
+            route.step(now, ticks, yaw, raw);
             AutoDrive.check(route.wheels);
             if (before.spinning() && !route.phase.spinning())
                 TimedAuto.stopAll(null, rig.shooter, intake);
@@ -54,14 +53,17 @@ public class TimedRouteTest {
                     spin = now;
                     assertEquals(1, ++starts);
                 }
-                assertTrue(TimedAuto.applyScoring(before, route.phase, rig.shooter, intake));
+                if (before != route.phase) {
+                    assertTrue(TimedAuto.applyScoring(before, route.phase, rig.shooter, intake));
+                    route.scoringOutputStarted(now);
+                }
                 rig.assertSpinning();
                 assertTrue(rig.shooter.autoStatus().contains("shooterLeft=0.9 shooterRight=0.9 "));
             } else rig.assertStopped();
             if (route.phase == FEED) {
                 if (feed == 0) feed = now;
-                assertTrue(now - frameAge >= spin + 2500 * MS);
-                assertEquals("RED SCORING", id);
+                assertTrue(now >= spin + 3000 * MS);
+                assertEquals("RED SCORING", route.target.identity);
             }
             if (route.phase == DEPART && depart == 0) depart = now;
             rig.assertFeed(route.phase == FEED);
@@ -87,9 +89,10 @@ public class TimedRouteTest {
         r.parked();
         assertEquals(Arrays.asList(DRIVE_P1, REAR_TURN, AIM, SPINUP, FEED, DEPART, DRIVE_P2, CORNER, PARK), r.phases);
         assertEquals(1, r.starts);
-        assertEquals(2500, (r.feed - r.spin) / MS);
-        assertEquals(FEED_MS, (r.depart - r.feed) / MS);
-        assertEquals(16000, PARK_MS);
+        assertEquals(3000, (r.feed - r.spin) / MS);
+        assertEquals(6000, (r.depart - r.feed) / MS);
+        assertEquals(12000, PARK_MS);
+        assertEquals(17000, CUTOFF_MS);
         assertTrue(DEPART.driveMs + DRIVE_P2.driveMs + CORNER.driveMs + PARK.driveMs
                 + 3 * TURN_BRAKE_MS + 2 * LINE_BRAKE_MS < PARK_MS);
     }
@@ -159,7 +162,7 @@ public class TimedRouteTest {
                     ticks[w] = r.ticks[w] + (int)Math.round(a[w+1] - first[w+1] + f * (b[w+1] - a[w+1]));
                 long now = r.now + Math.round((a[0] - first[0] + f * (b[0] - a[0])) * MS);
                 double yaw = yaw0 + Math.toRadians(a[4] - first[4] + f * (b[4] - a[4]));
-                r.route.step(now, ticks, AngleMath.normalizeRadians(yaw), TargetObservation.NONE, false);
+                r.route.step(now, ticks, AngleMath.normalizeRadians(yaw), TargetObservation.NONE);
                 assertFalse(r.route.reason, r.route.done());
             }
         }
@@ -223,7 +226,7 @@ public class TimedRouteTest {
         assertEquals(0, r.ticks[1]);
     }
 
-    @Test public void correctedHorizontalAimBrakesBeforeSpinAndRequiresNewPostSpinFrame() {
+    @Test public void correctedHorizontalAimBrakesBeforeSpinAndLatchesAlignment() {
         Run r = new Run();
         r.until(AIM);
         r.bearing = .13;
@@ -235,30 +238,75 @@ public class TimedRouteTest {
         assertSame(WheelSpeeds.STOP, r.route.wheels);
         assertEquals(0, r.starts);
         r.until(SPINUP);
-        while (r.now - r.spin < 2480 * MS) r.step();
-        r.frameAge = 20 * MS;
-        r.step();
-        assertEquals(SPINUP, r.route.phase);
-        r.step();
-        assertEquals(FEED, r.route.phase);
         r.id = null;
-        r.step();
-        assertEquals(DEPART, r.route.phase);
+        r.until(FEED);
+        assertEquals(3000, (r.feed - r.spin) / MS);
+        r.frameAge = 500 * MS;
+        r.id = "RED AUDIENCE";
+        r.bearing = .25;
         r.parked();
+        assertEquals(6000, (r.depart - r.feed) / MS);
+        assertEquals(1, r.starts);
     }
 
-    @Test public void missingWrongStaleUnreadyAndMisalignedTargetsStillPark() {
-        for (int i = 0; i < 6; i++) {
+    @Test public void missingWrongOrStaleInitialTargetPreventsScoring() {
+        for (int i = 0; i < 4; i++) {
             Run r = new Run();
             if (i == 0) r.id = null;
             if (i == 1) r.id = "RED AUDIENCE";
             if (i == 2) r.frameAge = 150 * MS;
-            if (i == 3) r.ready = false;
-            if (i == 4) { r.until(SPINUP); r.bearing = .15; }
-            if (i == 5) { r.until(SPINUP); r.frameAge = 150 * MS; }
+            if (i == 3) r.bearing = .5;
             r.parked();
             assertEquals(0, r.feed);
-            assertEquals(i < 3 ? 0 : 1, r.starts);
+            assertEquals(0, r.starts);
+        }
+    }
+
+    @Test public void loggedStartAndLossTimingAllowsFullScoringBeforeCutoff() {
+        Run r = new Run();
+        r.id = null;
+        r.until(AIM);
+        while (r.route.elapsed(r.now) < 7420) r.step();
+        r.now += 8 * MS;
+        r.id = "RED SCORING";
+        r.bearing = .03871169;
+        r.step();
+        assertEquals(7448, r.route.elapsed(r.spin));
+        for (int i = 0; i < 25; i++) r.step();
+        r.now += 2 * MS;
+        r.id = null;
+        r.step();
+        assertEquals(7970, r.route.elapsed(r.now));
+        assertEquals(SPINUP, r.route.phase);
+        r.parked();
+        assertEquals(1, r.starts);
+        assertEquals(16448, r.route.elapsed(r.depart), 20);
+        assertEquals(6000, (r.depart - r.feed) / MS);
+    }
+
+    @Test public void invalidImuDuringScoringStopsAllOutputs() {
+        for (Phase phase : new Phase[]{SPINUP, FEED}) {
+            Run r = new Run();
+            r.until(phase);
+            r.yaw = Double.NaN;
+            r.step();
+            assertEquals(ABORT, r.route.phase);
+            assertSame(WheelSpeeds.STOP, r.route.wheels);
+            r.rig.assertStopped();
+        }
+    }
+
+    @Test public void chassisMotionStillCutsScoringWithoutCamera() {
+        for (Phase phase : new Phase[]{SPINUP, FEED}) {
+            Run r = new Run();
+            r.until(phase);
+            r.id = null;
+            r.yaw += Math.toRadians(4);
+            r.step();
+            assertEquals(DEPART, r.route.phase);
+            assertEquals("Chassis moved", r.route.reason);
+            r.rig.assertStopped();
+            r.parked();
         }
     }
 
@@ -327,7 +375,7 @@ public class TimedRouteTest {
             if (i == 4) {
                 while (!r.route.done()) {
                     r.now += 20 * MS;
-                    r.route.step(r.now, r.ticks, r.yaw, TargetObservation.NONE, false);
+                    r.route.step(r.now, r.ticks, r.yaw, TargetObservation.NONE);
                 }
                 assertTrue(r.route.reason.contains("stalled"));
             }

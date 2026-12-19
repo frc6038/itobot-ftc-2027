@@ -1,7 +1,6 @@
 package org.firstinspires.ftc.teamcode.auto;
 
 import static org.firstinspires.ftc.teamcode.auto.TimedRoute.Phase.*;
-import static org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.LEGACY_SPINUP_MS;
 import static org.firstinspires.ftc.teamcode.config.RobotConfig.Vision.*;
 
 import org.firstinspires.ftc.teamcode.control.HorizontalAimController;
@@ -13,7 +12,7 @@ import org.firstinspires.ftc.teamcode.vision.VisionMount;
 
 /** Single-use timed RED route. All timestamps are monotonic nanoseconds. */
 final class TimedRoute {
-    static final long DEADLINE_MS = 29000, PARK_MS = 16000; // Hub 1797712154472: 15701 ms
+    static final long DEADLINE_MS = 29000, PARK_MS = 12000; // Timed V2: 8862 ms
     static final long CUTOFF_MS = DEADLINE_MS - PARK_MS;
     static final int LINE_BRAKE_MS = 450, TURN_BRAKE_MS = 300;
     private static final long MS = 1_000_000L;
@@ -40,11 +39,10 @@ final class TimedRoute {
         }
 
         boolean turn() { return this == REAR_TURN || this == DEPART || this == CORNER; }
-        boolean tracking() { return this == AIM || this == SPINUP || this == FEED; }
         boolean spinning() { return this == SPINUP || this == FEED; }
     }
 
-    static final int AIM_MS = 2200, FEED_MS = 2200;
+    static final int AIM_MS = 2200, SPINUP_MS = 3000, FEED_MS = 6000;
     private final HorizontalAimController aim = new HorizontalAimController(AIM_KP, .55, .85,
             AIM_TOLERANCE_RADIANS, AIM_BEARING_OFFSET_RADIANS, MAX_TARGET_AGE_NANOS);
     private static final int NEAR_PULSE_MS = 80, FAR_PULSE_MS = 180, AIM_BRAKE_MS = 120;
@@ -76,7 +74,7 @@ final class TimedRoute {
         wheels = WheelSpeeds.STOP;
         phase = next;
         since = now;
-        phaseHeading = heading;
+        if (next != FEED) phaseHeading = heading; // Keep the original scoring heading.
         brakeAt = watching = 0;
     }
 
@@ -86,14 +84,23 @@ final class TimedRoute {
         enter(DEPART, lastDriven == 0 ? now : Math.max(now, lastDriven + TURN_BRAKE_MS * MS));
     }
 
-    void step(long now, int[] ticks, double yaw, TargetObservation raw, boolean ready) {
+    // Anchor each timed interval to its successful hardware write.
+    void scoringOutputStarted(long now) { since = now; }
+
+    void step(long now, int[] ticks, double yaw, TargetObservation raw) {
         if (done()) return;
         if (now < start || elapsed(now) >= DEADLINE_MS) { abort("Deadline"); return; }
         if (!sensors(now, ticks, yaw)) return;
         last = now;
         long age = (now - since) / MS;
-        if (phase.tracking()) {
-            score(now, age, raw, ready);
+        if (phase == AIM) {
+            align(now, age, raw);
+        } else if (phase.spinning()) {
+            // Entering SPINUP latches the verified alignment. No camera dependency.
+            if (Math.abs(heading - phaseHeading) > 3) depart(now, "Chassis moved");
+            else if (elapsed(now) >= CUTOFF_MS) depart(now, "Park reserve");
+            else if (phase == SPINUP && age >= SPINUP_MS) enter(FEED, now);
+            else if (phase == FEED && age >= FEED_MS) depart(now, "Feed complete");
         } else {
             move(now, age);
         }
@@ -137,13 +144,11 @@ final class TimedRoute {
         }
     }
 
-    private void score(long now, long age, TargetObservation raw, boolean ready) {
+    private void align(long now, long age, TargetObservation raw) {
         double previousTurn = wheels.frontLeft;
         wheels = WheelSpeeds.STOP;
         long left = CUTOFF_MS - elapsed(now);
-        // Allow one full watchdog interval for the final zero commands.
-        if (left <= 100) { depart(now, "Park reserve"); return; }
-        if (phase == AIM && (age >= AIM_MS || left < LEGACY_SPINUP_MS + 300)) {
+        if (age >= AIM_MS || left < SPINUP_MS + 300) {
             depart(now, "Aim timeout or park reserve");
             return;
         }
@@ -153,38 +158,30 @@ final class TimedRoute {
                 && raw.rangeMeters >= .3 && raw.rangeMeters <= 5
                 && target.rangeMeters >= .3 && target.rangeMeters <= 5
                 && Math.abs(target.bearingRadians) <= Math.toRadians(20);
-        if (!valid || phase == AIM && target.timestampNanos <= since) {
-            if (phase != AIM || lastFrame != 0) depart(now, "Target lost or unsafe");
+        if (!valid || target.timestampNanos <= since) {
+            if (lastFrame != 0) depart(now, "Target lost or unsafe");
             return;
         }
         lastFrame = target.timestampNanos;
-        if (phase == AIM) {
-            if (Math.abs(heading - phaseHeading) > 20) { depart(now, "Aim travel limit"); return; }
-            double turn = aim.calculate(target, now);
-            // Stop on alignment, reversal or pulse expiry. Only a frame captured
-            // after braking may authorize the next pulse or shooter start.
-            double error = Math.abs(target.bearingRadians - AIM_BEARING_OFFSET_RADIANS);
-            int pulseMs = error <= Math.toRadians(7) ? NEAR_PULSE_MS : FAR_PULSE_MS;
-            if (previousTurn != 0 && (turn * previousTurn <= 0 || now - pulseStart >= pulseMs * MS)) {
-                lastDriven = now;
-                observeAfter = now + AIM_BRAKE_MS * MS;
-                return;
-            }
-            if (lastFrame <= observeAfter) return;
-            if (turn == 0) {
-                enter(SPINUP, now);
-                return;
-            }
-            if (previousTurn == 0) pulseStart = now;
+        if (Math.abs(heading - phaseHeading) > 20) { depart(now, "Aim travel limit"); return; }
+        double turn = aim.calculate(target, now);
+        // Stop on alignment, reversal or pulse expiry. Only a frame captured
+        // after braking may authorize the next pulse or shooter start.
+        double error = Math.abs(target.bearingRadians - AIM_BEARING_OFFSET_RADIANS);
+        int pulseMs = error <= Math.toRadians(7) ? NEAR_PULSE_MS : FAR_PULSE_MS;
+        if (previousTurn != 0 && (turn * previousTurn <= 0 || now - pulseStart >= pulseMs * MS)) {
             lastDriven = now;
-            wheels = AutoDrive.mix(0, turn);
-        } else if (!aim.isAligned(target, now) || Math.abs(heading - phaseHeading) > 3) {
-            depart(now, "Alignment lost");
-        } else if (phase == SPINUP) {
-            if (ready && lastFrame >= since + LEGACY_SPINUP_MS * MS) enter(FEED, now);
-        } else if (!ready || age >= FEED_MS) {
-            depart(now, ready ? "Feed complete" : "Feed interlock");
+            observeAfter = now + AIM_BRAKE_MS * MS;
+            return;
         }
+        if (lastFrame <= observeAfter) return;
+        if (turn == 0) {
+            enter(SPINUP, now);
+            return;
+        }
+        if (previousTurn == 0) pulseStart = now;
+        lastDriven = now;
+        wheels = AutoDrive.mix(0, turn);
     }
 
     // Three working encoder channels. No distance or rest condition advances a phase.

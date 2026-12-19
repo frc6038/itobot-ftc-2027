@@ -1,7 +1,6 @@
 package org.firstinspires.ftc.teamcode.auto;
 
 import static org.firstinspires.ftc.teamcode.auto.TimedRoute.Phase.*;
-import static org.firstinspires.ftc.teamcode.config.RobotConfig.Vision.MAX_TARGET_AGE_NANOS;
 
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
@@ -59,7 +58,7 @@ public final class TimedAuto extends OpMode {
             unavailable = "Scoring unavailable: " + e;
             stopScoring();
         }
-        telemetry.addLine(unavailable.isEmpty() ? "RED / TIMED AUTO V2" : unavailable);
+        telemetry.addLine(unavailable.isEmpty() ? "RED / TIMED AUTO V3" : unavailable);
     }
 
     @Override public void start() {
@@ -96,7 +95,7 @@ public final class TimedAuto extends OpMode {
             }
         }
         TargetObservation raw = TargetObservation.NONE;
-        if (before.tracking() && unavailable.isEmpty()) {
+        if (before == AIM && unavailable.isEmpty()) {
             try {
                 raw = camera.getScorableTarget("RED", System.nanoTime());
             } catch (RuntimeException e) {
@@ -104,30 +103,31 @@ public final class TimedAuto extends OpMode {
             }
         }
         long now = System.nanoTime();
-        route.step(now, ticks, yaw, raw, before.spinning() && shooter.readyToFeed());
+        route.step(now, ticks, yaw, raw);
         if (route.done()) { finish(route.reason); return; }
-        if (route.phase.tracking() && !unavailable.isEmpty()) route.depart(now, unavailable);
+        if (route.phase == AIM && !unavailable.isEmpty()) route.depart(now, unavailable);
 
         if (late(cycle, now)) return;
         if (before.spinning() && !route.phase.spinning()) stopScoring();
         drive.setAutonomousWheelSpeeds(route.wheels);
         if (drive.forwardLimited() || drive.forwardUnobserved()) { finish("Drive inhibited"); return; }
 
-        // Commit zero drive before starting either shooter. Recheck freshness
-        // after the Hub writes, immediately before enabling any scoring output.
+        // Drive STOP has been committed. Only phase edges change scoring outputs.
         if (route.phase.spinning()) {
             long commit = System.nanoTime();
             if (late(cycle, commit)) return;
-            if (!raw.isFresh(commit, MAX_TARGET_AGE_NANOS) || route.elapsed(commit) >= TimedRoute.CUTOFF_MS) {
+            if (route.elapsed(commit) >= TimedRoute.CUTOFF_MS) {
                 stopScoring();
-                route.depart(commit, "Stale target or park reserve");
-            } else if (!intakeIO.channelReady()) {
-                finish("Intake channel fault");
-                return;
-            } else if (!applyScoring(before, route.phase, shooter, intake)) {
-                if (!shooter.gate.fault.isEmpty()) { finish(shooter.gate.fault); return; }
-                stopScoring();
-                route.depart(commit, "Scoring interlock");
+                route.depart(commit, "Park reserve");
+            } else if (before != route.phase) {
+                if (!intakeIO.channelReady()) { finish("Intake channel fault"); return; }
+                if (applyScoring(before, route.phase, shooter, intake)) {
+                    route.scoringOutputStarted(System.nanoTime());
+                } else {
+                    if (!shooter.gate.fault.isEmpty()) { finish(shooter.gate.fault); return; }
+                    stopScoring();
+                    route.depart(commit, "Scoring interlock");
+                }
             }
         }
         session.sample(route.phase.name(), now, ticks, yaw, imu.yawRateRadiansPerSecond(),
