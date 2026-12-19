@@ -25,7 +25,12 @@ final class VisionCross {
     private long cameraStart, stableSince, firstCapture, lastCapture;
     private int captures;
     long readyAt;
-    boolean cameraFailed;
+    boolean cameraFailed, targetFailed;
+
+    private WheelSpeeds targetFailure(String why) {
+        targetFailed = true;
+        return abort(why);
+    }
     String reason = "";
     TargetObservation previousCamera = TargetObservation.NONE;
     TargetObservation corrected = TargetObservation.NONE;
@@ -204,21 +209,21 @@ final class VisionCross {
             if (!route.dry.fault.isEmpty()) return abort(route.dry.fault);
             if (route.dry.error > 40 * route.dry.scale) return abort("Vision endpoint displacement");
         }
-        if (now - acquiredAfter >= 8_000_000_000L) return abort("Vision timeout");
+        if (now - acquiredAfter >= 8_000_000_000L) return targetFailure("Vision timeout");
         boolean acquiring = state == State.ACQUIRE_APRILTAG;
-        if (acquiring && now - acquiredAfter >= 3_000_000_000L) return abort("Acquisition timeout");
+        if (acquiring && now - acquiredAfter >= 3_000_000_000L) return targetFailure("Acquisition timeout");
         if (raw == null || !raw.visible || raw.timestampNanos <= acquiredAfter) {
             if (acquiring) return WheelSpeeds.STOP;
-            return abort("Target lost");
+            return targetFailure("Target lost");
         }
-        if (!id.equals(raw.identity)) return abort("Wrong target");
+        if (!id.equals(raw.identity)) return targetFailure("Wrong target");
         if (!raw.isFresh(now, Vision.MAX_TARGET_AGE_NANOS) || raw.timestampNanos < lastFrame
                 || lastFrame != 0 && raw.timestampNanos - lastFrame > Vision.MAX_TARGET_AGE_NANOS)
-            return abort("Stale or reordered frame");
+            return targetFailure("Stale or reordered frame");
         if (!corrected.visible || raw.rangeMeters < .3 || raw.rangeMeters > 5
                 || corrected.rangeMeters < .3 || corrected.rangeMeters > 5
                 || Math.abs(corrected.bearingRadians) > Math.toRadians(30))
-            return abort("Invalid target or outside capture limits");
+            return targetFailure("Invalid target or outside capture limits");
         boolean fresh = raw.timestampNanos > lastFrame;
         lastFrame = raw.timestampNanos;
         if (acquiring) {
@@ -227,7 +232,7 @@ final class VisionCross {
         }
 
         double bearing = corrected.bearingRadians - aimOffset;
-        if (Math.abs(bearing) > Math.toRadians(30)) return abort("Aim outside capture limits");
+        if (Math.abs(bearing) > Math.toRadians(30)) return targetFailure("Aim outside capture limits");
         double rangeError = desiredRange == 0 ? 0 : corrected.rangeMeters - desiredRange;
         if (Math.abs(rangeError) > .4) return abort("Outside range approach limit");
         if (lastFrame <= settledAt) return output = WheelSpeeds.STOP;

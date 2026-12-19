@@ -22,6 +22,15 @@ public final class RevMecanumDriveIO implements DriveIO {
     private RevDistanceSensorIO leftTof, rightTof;
     private boolean limited, frontUnknown;
 
+    public boolean autonomousChannelsReady() {
+        for (int i = 0; i < motors.length; i++) {
+            if (!motors[i].isMotorEnabled() || motors[i].getMode() != DcMotor.RunMode.RUN_WITHOUT_ENCODER)
+                return false;
+            for (int j = 0; j < i; j++) if (motors[i] == motors[j]) return false;
+        }
+        return true;
+    }
+
     public boolean forwardUnobserved() { return frontUnknown; }
 
     public boolean forwardLimited() { return limited; }

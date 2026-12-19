@@ -28,11 +28,46 @@ final class DryRoute {
     final double scale;
     private final PedroBridge[] paths;
     private final int[] previous = new int[3];
+    private boolean stationaryAcceptance;
     private boolean localized, driven, finalPivot, pivoting;
     private double previousYaw, pivotX, pivotY;
     int path, direction = 1;
     double x, y, heading, progress, error, steering;
     String fault = "";
+
+    static double measuredScale(int mm, double ticks) {
+        return ticks >= 360 && ticks <= 440 && mm >= 100 && mm <= 600
+                ? mm * .001 / ticks : Double.NaN;
+    }
+
+    // Continuous SAFE route. Retain one encoder history even while aiming at P1.
+    DryRoute(double scale, boolean acceptance) {
+        this.scale = scale;
+        segment = null;
+        stationaryAcceptance = acceptance;
+        path = 1;
+        Pose origin = SafeMission.POINTS[acceptance ? 1 : 0];
+        x = origin.getX() * Route.IN;
+        y = origin.getY() * Route.IN;
+        heading = acceptance ? SafeMission.REAR : origin.getHeading();
+        paths = new PedroBridge[4];
+        for (int i = 1; i <= 3; i++) {
+            paths[i] = new PedroBridge(SafeMission.line(i));
+            if (!(paths[i].length / scale > 0 && paths[i].length / scale <= 5000))
+                fault = "Check MEASURE and leg travel limit";
+        }
+    }
+
+    void advance() {
+        path++;
+        project();
+    }
+
+    void monitorPivot(boolean enabled) {
+        pivoting = enabled;
+        pivotX = x;
+        pivotY = y;
+    }
 
     DryRoute(Segment segment, int mm, double measuredTicks) {
         this.segment = segment;
@@ -41,11 +76,11 @@ final class DryRoute {
         x = origin.getX() * Route.IN;
         y = origin.getY() * Route.IN;
         heading = origin.getHeading();
-        scale = path == 0 ? Double.NaN : mm * .001 / measuredTicks;
+        scale = path == 0 ? Double.NaN : measuredScale(mm, measuredTicks);
         paths = new PedroBridge[segment.last + 1];
         if (path == 0) return;
         // Input bounds for one settled 400-tick trial, not robot geometry.
-        if (!(measuredTicks >= 360 && measuredTicks <= 440 && mm >= 100 && mm <= 600)) {
+        if (!Double.isFinite(scale)) {
             fault = "Measure first and enter actual travel in mm";
             return;
         }
@@ -68,7 +103,8 @@ final class DryRoute {
         System.arraycopy(ticks, 0, previous, 0, 3);
         previousYaw = yaw;
         localized = true;
-        project();
+        if (stationaryAcceptance) error = paths[path].endDistance(x, y);
+        else project();
         if (pivoting && Math.hypot(x - pivotX, y - pivotY) > 40 * scale)
             fault = "Pivot displacement outside tolerance: inspect FL/RL";
     }
@@ -84,9 +120,7 @@ final class DryRoute {
     }
 
     private MotionPrimitive pivot(double angle) {
-        pivoting = true;
-        pivotX = x;
-        pivotY = y;
+        monitorPivot(true);
         direction = angle > 0 ? 1 : -1;
         return new MotionPrimitive.Turn(Math.abs(angle));
     }
