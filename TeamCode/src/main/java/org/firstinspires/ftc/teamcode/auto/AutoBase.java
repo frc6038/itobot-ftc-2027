@@ -41,12 +41,11 @@ abstract class AutoBase extends OpMode {
                         && Lift.ASSEMBLED_TRAVEL_VERIFIED
                         && !Lift.DISCONNECTED_BENCH_TEST;
         enabled = c.mayArm(m.mode, ShooterSubsystem.approved(), liftApproved, Intake.ENABLED);
-        telemetry.addData("RED only", m.mode == PRELOAD ? "Stationary" : c.profile);
+        telemetry.addData("RED only", m.mode == PRELOAD ? "Stationary" : c.layout);
         telemetry.addData(
                 "Safety gate",
                 enabled ? "Approved configuration" : "LOCKED - see Calibration / RobotConfig");
-        if (m.mode == PATH && enabled)
-            telemetry.addData("Place at", Route.startFor(c.testPath.path, c.directP6).toString());
+        if (flower) telemetry.addLine("LOCKED: FLOWER lateral route requires redesign");
         if (!enabled) {
             m.abort("Not validated");
             return;
@@ -76,7 +75,7 @@ abstract class AutoBase extends OpMode {
 
     private void sense() {
         double yaw = imu.checkedHeadingRadians(System.nanoTime());
-        int[] ticks = nav.odom == null ? null : drive.positions();
+        int[] ticks = nav.odom == null ? null : drive.positions(nav.odom.layout.count);
         nav.sample(System.nanoTime(), yaw, ticks);
     }
 
@@ -181,7 +180,9 @@ abstract class AutoBase extends OpMode {
                 aiming
                         ? camera.getScorableTarget("RED", System.nanoTime())
                         : TargetObservation.NONE;
-        boolean still = nav.still() && (!aiming || m.mode != PRELOAD || drive.wheelsStopped());
+        boolean still =
+                nav.still()
+                        && (!aiming || m.mode != PRELOAD || drive.wheelsStopped(c.layout.count));
         long now = System.nanoTime(), ms = (now - start) / 1000000;
         boolean aligned = aiming && lock.update(target, now, still);
         boolean wasFeeding = m.feed;
@@ -225,11 +226,7 @@ abstract class AutoBase extends OpMode {
     }
 
     private void report(long now) {
-        telemetry.addData(
-                "RED",
-                m.mode == PRELOAD
-                        ? "Stationary"
-                        : c.encoder() ? c.profile : "IMU_VISION_TIMED open-loop XY");
+        telemetry.addData("RED", m.mode == PRELOAD ? "Stationary" : c.layout);
         telemetry.addData(
                 "Stage / path / owner", "%s / %d / %s", m.stage, m.stage.path, m.stage.owner);
         telemetry.addData(
@@ -238,7 +235,7 @@ abstract class AutoBase extends OpMode {
                 m.elapsed,
                 m.remaining(),
                 m.stage.limit);
-        if (nav.odom != null) telemetry.addData("Pedro progress", nav.progress);
+        if (nav.odom != null) telemetry.addData("Path progress", nav.progress);
         telemetry.addData("Pose in", nav.actual == null ? "XY unavailable" : nav.actual.toString());
         telemetry.addData(
                 "Localization / heading deg",

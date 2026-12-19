@@ -27,16 +27,30 @@ public final class RevMecanumDriveIO implements DriveIO {
 
     /** Raw counts suffice for a standstill veto. Never infer a field pose from these. */
     public boolean wheelsStopped() {
-        int[] current = positions();
+        return wheelsStopped(4);
+    }
+
+    public boolean wheelsStopped(int required) {
+        int[] current = positions(required);
         boolean still = java.util.Arrays.equals(previousShotSample, current);
         previousShotSample = current;
         return still;
     }
 
     public int[] positions() {
-        int[] values = new int[4];
-        for (int i = 0; i < 4; i++) values[i] = motors[i].getCurrentPosition();
+        return positions(4);
+    }
+
+    public int[] positions(int required) {
+        if (required != 3 && required != 4) throw new IllegalArgumentException("Encoder layout");
+        int[] values = new int[required];
+        readPositions(values);
         return values;
+    }
+
+    public void readPositions(int[] values) {
+        if (values.length != 3 && values.length != 4) throw new IllegalArgumentException("Encoder layout");
+        for (int i = 0; i < values.length; i++) values[i] = motors[i].getCurrentPosition();
     }
 
     public double velocity(int i) { return motors[i].getVelocity(); }
@@ -83,7 +97,13 @@ public final class RevMecanumDriveIO implements DriveIO {
     }
 
     public void setAutonomousWheelSpeeds(WheelSpeeds wheelSpeeds) {
-        apply(wheelSpeeds, true);
+        try {
+            AutoDrive.check(wheelSpeeds);
+            apply(wheelSpeeds, true);
+        } catch (RuntimeException e) {
+            stop();
+            throw e;
+        }
     }
 
     private void apply(WheelSpeeds wheelSpeeds, boolean autonomous) {

@@ -44,7 +44,6 @@ final class Route {
                         i == 2 || i == 4
                                 ? new BezierCurve(start, i == 2 ? C2 : C4, end)
                                 : new BezierLine(start, end));
-        p.setLinearHeadingInterpolation(start.getHeading(), end.getHeading());
         return p;
     }
 }

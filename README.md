@@ -2,7 +2,7 @@
 
 Team 6038 ITOBOT's 2026–2027 BIOBUZZ robot platform, built on the official FTC SDK 12.0 base.
 
-Team-owned code lives in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode`. Competition code uses FTC SDK 12.0.0, Java, Pedro Core 2.1.2 and the shared REV drive, shooter and DS3230 adapters. Competition localization uses four drive encoder channels and the REV IMU. OTOS is confined to optional diagnostics.
+Team-owned code lives in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode`. Competition code uses FTC SDK 12.0.0, Java, Pedro Core 2.1.2 and the shared REV drive, shooter and DS3230 adapters. Autonomous drive uses four motors, FL/FR/RL odometry and REV yaw. RR feedback is excluded. OTOS is confined to optional diagnostics.
 
 Start with [Architecture](docs/ARCHITECTURE.md), [Hardware and calibration](docs/HARDWARE.md), [branching](docs/BRANCHING.md), and [milestones](docs/MILESTONES.md). Before powering a drivetrain, run **ITOBOT Diag: Drive Motor Direction** with wheels clear of the floor.
 
@@ -35,7 +35,9 @@ Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidi
 
 ## Yarışma sürümü ve kilitler
 
-**ITOBOT-COMPETITION-005 · Saha kararı NO-GO.** İki atıcı motoru aynı mile bağlı. Sol enkoder kullanılmıyor. Her iki motor `RUN_WITHOUT_ENCODER` modunda çalışır. `ShooterSubsystem` sağ enkoderi kullanarak tek PI döngüsünü ve batarya gerilimine göre ileri beslemeyi yürütür. Ortak mil hızı iki motorun da tork ürettiğini kanıtlamaz.
+**ITOBOT-COMPETITION-006 · Saha kararı NO-GO.** Yalnız ileri, geri, dönüş ve yay komutları kullanılabilir. [İlk adım ham ölçüm](docs/HARDWARE.md#odometry). Yol testi kalibrasyona bağlıdır. FLOWER ve tam görev yazılımdan kilitlidir.
+
+İki atıcı motoru aynı mile bağlı. Sol enkoder kullanılmıyor. Her iki motor `RUN_WITHOUT_ENCODER` modunda çalışır. `ShooterSubsystem` sağ enkoderi kullanarak tek PI döngüsünü ve batarya gerilimine göre ileri beslemeyi yürütür. Ortak mil hızı iki motorun da tork ürettiğini kanıtlamaz.
 
 `RobotConfig.Shooter` içinde `SHARED_TARGET_TPS`, `FEEDFORWARD`, `KP`, `KI` ve `MAX_POWER` ölçüm bekliyor. `VALIDATED=false` olduğu için Main'de RT yalnız intake'i çalıştırır. Otonom atış da kilitlidir. Test TeleOp atıcıları ve besleyiciyi daima kapalı tutar. `Vision.TELEOP_FEED_VERIFIED` yalnız LB + RT içindir. Ön ToF onayı ayrıdır. [Ortak mil kalibrasyon adımları](docs/HARDWARE.md#shared-shaft).
 
@@ -45,11 +47,12 @@ Portlar Driver Station Robot Configuration ekranında adlarla eşleştirilmelidi
 | ITOBOT: Drive Encoder Diagnostic | Tekerlekler havada. LB+RB ile X sol ön, Y sağ ön, A sol arka, B sağ arka. Her deneme arasında bırakın. |
 | ITOBOT Diag: Vision | START sonrası D-pad sol RED, sağ BLUE. Ham gözlem ve seçilen CELL ayrı gösterilir. |
 | ITOBOT: Auto Preload | RED, önceden elle hizalı, sabit. Menzil, ofset, besleme süresi ve atıcı onayı gerekir. |
-| ITOBOT: Path Test | Seçilen tek etap. INIT ekranındaki başlangıç pozuna yerleştirin. |
-| ITOBOT: Flower Maneuver Test | P2 başlangıcı. Atıcı kapalı. Lift ve intake çalışabilir. |
-| ITOBOT: Auto Competition | Yalnızca doğrulanmış RED profili. START görevi başlatır. STOP her aşamada motorları durdurur. |
+| ITOBOT: Odometry Calibration | TeleOp. START sonrası bırakın. LB+RB ve D-pad yukarı/aşağı ileri/geri, sağ/sol saat yönünde/tersine dönüş. B veya bırakma durdurur. |
+| ITOBOT: Navigation Path Test | AUTO. INIT sırasında D-pad sol/sağ ile seçin. İşaretli başlangıçta +Y yönüne bakın. START tek deneme başlatır. B veya STOP iptal eder. |
+| ITOBOT: Flower Maneuver Test | Kilitli. Yanal tarama yeniden tasarlanmalı. |
+| ITOBOT: Auto Competition | Kilitli. Rota, mekanik açıklık, atış ve süreler doğrulanmadı. |
 
-Otonom girişleri listelenir ancak varsayılan yapılandırmada START hareket başlatmaz. `auto/Calibration.java` ölçümleri ve doğrulama anahtarlarını içerir. İlk profil `IMU_VISION_TIMED` ve hareket tablosu boştur. Hedef profil `DRIVE_ENCODER_IMU_VISION`. Zamanlı profil yalnız tanılama içindir. RED yarışma görevi enkoder ve IMU gerektirir. Yedi etap korunur. P3 yerel toplama hareketidir. Lift son yaklaşım öncesinde DOWN (0,0) konumuna iner. Toplama ve düz geri çıkış boyunca DOWN korunur. Ölçülen açıklık ve duruş sonrasında UP (1,0) komutu verilir. P4 ancak toparlanma süresi dolunca başlar. Operatör fiziksel yönü doğrulayana kadar `deployDownVerified` kapalıdır. P5 atlama seçeneği kapalıdır. Her atış penceresinde en fazla dört besleme denemesi yapılır. Sensörsüz envanter bilinmez. Yazılımın 29 saniyelik sınırına ek olarak Driver Station AUTO sayacı 30 saniyeye ayarlanmalıdır. [Ölçüm, rota ve kabul sırası](docs/HARDWARE.md#competition-acceptance).
+`auto/Calibration.java` varsayılanı `THREE_WHEEL_IMU_RR_EXCLUDED`. RR motoru çalışır. Sayaç değeri yalnız ham teşhiste gösterilir. Dört enkoder seçimi onarım ve yeniden kalibrasyon gerektirir. Süre dolması hareketi keser. Zamanla konum tahmini yapılmaz. P1–P7 referansları korunur. Lift açıkken tarama yerine dönüş yapılmaz. Driver Station AUTO sayacını 30 saniyeye ayarlayın. Yazılım sınırı 29 saniyedir. [Ölçüm, rota ve kabul sırası](docs/HARDWARE.md#competition-acceptance).
 
 İlk çalıştırmada Gradle bağımlılıklarını indirmek için tam testi önce çalıştırın. İzole betik önbellekteki RobotCore, JUnit ve Hamcrest paketleriyle çevrimdışı derleme yapar.
 

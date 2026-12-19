@@ -169,8 +169,7 @@ final class Mission {
         if ((stage == LEFT || stage == RIGHT || stage == CENTER)
                 && (ms - collectionStart >= COLLECTION_MS
                         || remaining() <= config.parkMs + RETREAT.limit + config.retractMs)) {
-            if (config.encoder()) enter(RETREAT);
-            else abort("Timed collection interrupted");
+            enter(RETREAT);
             return;
         }
         if (mode == Mode.PATH && arrived) {
@@ -216,8 +215,7 @@ final class Mission {
                 break;
             case RETREAT:
                 if (arrived) {
-                    if (config.encoder()) enter(RETRACT);
-                    else abort("Timed retreat: verify clearance manually, lift held");
+                    enter(RETRACT);
                 }
                 break;
             case RETRACT:

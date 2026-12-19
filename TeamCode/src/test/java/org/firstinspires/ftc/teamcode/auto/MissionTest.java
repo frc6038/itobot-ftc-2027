@@ -10,8 +10,7 @@ import org.junit.Test;
 
 public class MissionTest {
     static Calibration fixture() {
-        Calibration c = new Calibration();
-        c.profile = Calibration.Profile.DRIVE_ENCODER_IMU_VISION;
+        Calibration c = OdometryTest.fixture();
         c.encodersVerified =
                 c.pathTestApproved =
                         c.flowerTestApproved =
@@ -21,12 +20,6 @@ public class MissionTest {
                                                         c.parkingVerified =
                                                                 c.aimVerified =
                                                                         c.deployDownVerified = true;
-        c.forwardMetersPerTick = c.lateralMetersPerTick = .001;
-        c.maxTicksPerSecond = 5000;
-        c.massKg = 10;
-        c.forwardIps = 40;
-        c.lateralIps = 30;
-        c.forwardDecel = c.lateralDecel = -40;
         c.aimOffsetRad = .1;
         c.minRangeMeters = 1;
         c.maxRangeMeters = 3;
@@ -274,23 +267,15 @@ public class MissionTest {
     }
 
     @Test
-    public void timedDiagnosticsDoNotAuthorizeCompetitionOrBlindRetraction() {
-        c.profile = Calibration.Profile.IMU_VISION_TIMED;
-        c.timedVerified = true;
-        c.cycles = 0;
-        for (Mission.Stage s : Mission.Stage.values())
-            if (s.owner == Mission.Owner.PATH_FOLLOWER)
-                c.timed.put(s, new Calibration.Leg(0, .1, 200));
-        c.timed.put(APPROACH, new Calibration.Leg(0, .1, 200));
-        c.timed.put(RETREAT, new Calibration.Leg(0, -.1, 200));
-        assertTrue(c.permitted(PATH));
+    public void missingOdometryCannotAuthorizeMovementAndFlowerIsHardwareLocked() {
+        assertFalse(c.mayArm(COMPETITION, true, true, true));
+        assertFalse(c.mayArm(FLOWER, true, true, true));
+        c.forwardMetersPerTick = Double.NaN;
+        assertFalse(c.permitted(PATH));
         assertFalse(c.permitted(COMPETITION));
         Mission f = new Mission(c, FLOWER);
         f.start();
-        assertEquals(FACE, f.stage);
-        for (long ms : new long[] {100, 400, 800, 1200}) f.tick(ms, true, false, false, "");
         assertEquals(DONE, f.stage);
-        assertTrue(f.reason.contains("lift held"));
         assertFalse(f.intake());
     }
 
@@ -404,9 +389,9 @@ public class MissionTest {
     public void physicalGatesCannotBeSkippedBySoftwareApprovals() {
         for (int mask = 0; mask < 8; mask++) {
             boolean s = (mask & 1) != 0, l = (mask & 2) != 0, i = (mask & 4) != 0;
-            assertEquals(s && l && i, c.mayArm(COMPETITION, s, l, i));
+            assertFalse(c.mayArm(COMPETITION, s, l, i));
             assertEquals(s && i, c.mayArm(PRELOAD, s, l, i));
-            assertEquals(l && i, c.mayArm(FLOWER, s, l, i));
+            assertFalse(c.mayArm(FLOWER, s, l, i));
             assertTrue(c.mayArm(PATH, s, l, i));
         }
     }

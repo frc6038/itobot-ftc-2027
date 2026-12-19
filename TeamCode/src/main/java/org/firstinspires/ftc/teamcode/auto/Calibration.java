@@ -4,20 +4,27 @@ import static org.firstinspires.ftc.teamcode.auto.Mission.Stage.*;
 
 import static java.lang.Double.NaN;
 
-import com.pedropathing.follower.FollowerConstants;
-
-import java.util.EnumMap;
-
-/** Edit only from recorded trials. Distances in inches unless explicitly marked. Times in ms. */
+/** Record only measured values. Competition coordinates are inches, tracker and odometry use SI. */
 final class Calibration {
-    enum Profile {
-        DRIVE_ENCODER_IMU_VISION,
-        IMU_VISION_TIMED
+    enum Layout {
+        THREE_WHEEL_IMU_RR_EXCLUDED(3),
+        FOUR_WHEEL_IMU(4);
+        final int count;
+
+        Layout(int n) {
+            count = n;
+        }
     }
 
-    Profile profile = Profile.IMU_VISION_TIMED;
+    Layout layout = Layout.THREE_WHEEL_IMU_RR_EXCLUDED;
+    // Per-wheel multipliers are dimensionless. Keep unity unless independent trials justify
+    // changes.
+    final double[] scale = {1, 1, 1, 1};
+    double forwardMetersPerTick = NaN, maxTicksPerSecond = NaN, trackMeters = NaN;
+    double maxYawRate = NaN, maxPairMps = NaN, maxYawResidual = NaN, stallPower = NaN;
+    double forwardMps = NaN, reverseMps = NaN, accel = NaN, decel = NaN;
+    double lookaheadMeters = NaN, abortMeters = NaN, turnRate = NaN;
     boolean encodersVerified,
-            timedVerified,
             pathTestApproved,
             flowerTestApproved,
             capacityLimited,
@@ -28,8 +35,6 @@ final class Calibration {
             parkingVerified,
             aimVerified,
             deployDownVerified;
-    double forwardMetersPerTick = NaN, lateralMetersPerTick = NaN, maxTicksPerSecond = NaN;
-    double massKg = NaN, forwardIps = NaN, lateralIps = NaN, forwardDecel = NaN, lateralDecel = NaN;
     double aimOffsetRad = NaN, minRangeMeters = NaN, maxRangeMeters = NaN;
     double connectionIn = NaN, connectionRad = NaN, clearanceIn = NaN, amplitudeIn = NaN;
     // pulseMs is a single measured index, gapMs the minimum mechanical re-arm delay.
@@ -38,29 +43,48 @@ final class Calibration {
     long deadline = 29000;
     double positionTolerance = .35,
             headingTolerance = Math.toRadians(2),
-            pathPower = .35,
-            approach = .18,
-            strafe = .12;
+            pathPower = .2,
+            approach = .18;
     int cycles = 2;
-    // Isolated leg. Place at Route.startFor(...) before START.
+    // Legacy mission simulation only. Physical PathTest has its own local course selector.
     Mission.Stage testPath = P1;
 
-    static final class Leg {
-        final double right, forward;
-        final long ms;
-
-        Leg(double r, double f, long ms) {
-            right = r;
-            forward = f;
-            this.ms = ms;
-        }
+    boolean odometryReady() {
+        if (layout == null
+                || !positive(forwardMetersPerTick)
+                || !positive(maxTicksPerSecond)
+                || !positive(trackMeters)
+                || !positive(maxYawRate)
+                || !positive(maxPairMps)
+                || !positive(maxYawResidual)
+                || !positive(stallPower)
+                || stallPower > 1) return false;
+        for (int i = 0; i < layout.count; i++) if (!positive(scale[i])) return false;
+        return true;
     }
 
-    // Body-frame commands for measured open-loop legs only. FACE is an IMU-only turn.
-    final EnumMap<Mission.Stage, Leg> timed = new EnumMap<>(Mission.Stage.class);
-
-    boolean encoder() {
-        return profile == Profile.DRIVE_ENCODER_IMU_VISION;
+    boolean pathReady() {
+        return odometryReady()
+                && encodersVerified
+                && pathTestApproved
+                && positive(forwardMps)
+                && positive(reverseMps)
+                && positive(accel)
+                && positive(decel)
+                && positive(lookaheadMeters)
+                && positive(abortMeters)
+                && positive(turnRate)
+                && turnRate < maxYawRate
+                && positive(pathPower)
+                && pathPower <= .35
+                && stallPower < pathPower
+                && positive(positionTolerance)
+                && positionTolerance * Route.IN < lookaheadMeters
+                && positionTolerance * Route.IN < abortMeters
+                && positive(headingTolerance)
+                && headingTolerance < Math.PI / 2
+                && deadline > 0
+                && deadline <= 29000;
     }
 
     static boolean positive(double v) {
@@ -72,6 +96,9 @@ final class Calibration {
             boolean shooterApproved,
             boolean liftApproved,
             boolean intakeEnabled) {
+        // Hard hardware veto until the FLOWER sweep and all swept envelopes are redesigned.
+        // permitted() still supports the original dry mission regression scenarios.
+        if (mode == Mission.Mode.COMPETITION || mode == Mission.Mode.FLOWER) return false;
         return permitted(mode)
                 && (mode == Mission.Mode.PATH || intakeEnabled)
                 && (mode != Mission.Mode.COMPETITION && mode != Mission.Mode.PRELOAD
@@ -82,7 +109,7 @@ final class Calibration {
 
     boolean permitted(Mission.Mode mode) {
         if (mode == null
-                || profile == null
+                || layout == null
                 || deadline <= 0
                 || deadline > 29000
                 || !positive(positionTolerance)
@@ -110,7 +137,7 @@ final class Calibration {
                         || testPath.owner != Mission.Owner.PATH_FOLLOWER
                         || directP6 && testPath == P5)) return false;
         if (mode == Mission.Mode.COMPETITION
-                && (!encoder()
+                && (!pathReady()
                         || !redCompetitionApproved
                         || !pathTestApproved
                         || !parkingVerified
@@ -131,75 +158,25 @@ final class Calibration {
                         || cycles < 0
                         || cycles > 2
                         || !positive(approach)
-                        || approach > .25
-                        || !positive(strafe)
-                        || strafe > .15)) return false;
-        if (encoder()) {
-            if (!encodersVerified
-                    || !positive(forwardMetersPerTick)
-                    || !positive(lateralMetersPerTick)
-                    || !positive(maxTicksPerSecond)) return false;
-            if (mode != Mission.Mode.FLOWER
-                    && (!positive(massKg)
-                            || !positive(forwardIps)
-                            || !positive(lateralIps)
-                            || !positive(-forwardDecel)
-                            || !positive(-lateralDecel)
-                            || !positive(connectionIn)
-                            || !positive(connectionRad)
-                            || connectionRad >= Math.PI / 2)) return false;
-            return mode == Mission.Mode.PATH
-                    || positive(clearanceIn)
-                            && clearanceIn <= Route.RED[2].getX() - Route.RED[3].getX()
-                            && positionTolerance < clearanceIn
-                            && positionTolerance
-                                    >= Math.abs(Route.RED[2].getY() - Route.RED[3].getY())
-                            && (cycles == 0
-                                    || positive(amplitudeIn)
-                                            && amplitudeIn + positionTolerance <= .02 / Route.IN
-                                            && amplitudeIn > positionTolerance);
-        }
-        if (!timedVerified) return false;
-        for (Mission.Stage s : Mission.Stage.values()) {
-            if (s == FACE
-                    || s.owner == Mission.Owner.IDLE
-                    || s.owner == Mission.Owner.VISION_ALIGNMENT
-                    || mode == Mission.Mode.PATH && s != testPath
-                    || mode == Mission.Mode.FLOWER && s.owner == Mission.Owner.PATH_FOLLOWER
-                    || s == P5 && directP6
-                    || cycles == 0 && (s == LEFT || s == RIGHT || s == CENTER)) continue;
-            Leg l = timed.get(s);
-            if (l == null
-                    || l.ms <= 0
-                    || l.ms + 150 >= s.limit
-                    || l.ms >= s.limit
-                    || !positive(Math.abs(l.right) + Math.abs(l.forward))) return false;
-            if (s.owner == Mission.Owner.LOCAL_MANEUVER) {
-                if (s == APPROACH || s == RETREAT) {
-                    if (l.right != 0
-                            || Math.abs(l.forward) > approach
-                            || (s == APPROACH ? l.forward <= 0 : l.forward >= 0)) return false;
-                } else if (l.forward != 0
-                        || Math.abs(l.right) > strafe
-                        || (s == RIGHT ? l.right <= 0 : l.right >= 0)) return false;
-            } else if (Math.abs(l.right) + Math.abs(l.forward) > pathPower) return false;
-        }
-        return true;
+                        || approach > .25)) return false;
+        if (mode == Mission.Mode.PATH) return pathReady();
+        if (!odometryReady() || !encodersVerified) return false;
+        if (mode == Mission.Mode.COMPETITION
+                && (!positive(connectionIn)
+                        || !positive(connectionRad)
+                        || connectionRad >= Math.PI / 2)) return false;
+        return positive(clearanceIn)
+                && clearanceIn <= Route.RED[2].getX() - Route.RED[3].getX()
+                && positionTolerance < clearanceIn
+                && (cycles == 0
+                        || positive(amplitudeIn)
+                                && amplitudeIn + positionTolerance <= .02 / Route.IN
+                                && amplitudeIn > positionTolerance);
     }
 
     long shotWindowMs() {
         return Mission.MAX_POLLEN * pulseMs
                 + (Mission.MAX_POLLEN - 1) * Math.max(gapMs, ShotLock.SETTLE_MS)
                 + ShotLock.SETTLE_MS;
-    }
-
-    FollowerConstants follower() {
-        return new FollowerConstants()
-                .mass(massKg)
-                .forwardZeroPowerAcceleration(forwardDecel)
-                .lateralZeroPowerAcceleration(lateralDecel)
-                // No automatic success on a stationary intermediate point. Mission owns timeouts.
-                .stuckVelocity(0)
-                .automaticHoldEnd(false);
     }
 }

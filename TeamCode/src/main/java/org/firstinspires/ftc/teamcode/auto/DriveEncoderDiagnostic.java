@@ -23,14 +23,15 @@ public final class DriveEncoderDiagnostic extends OpMode {
         io = new RevMecanumDriveIO(hardwareMap);
         imu = new RevImuHeadingSource(hardwareMap);
         Calibration c = new Calibration();
-        pose =
-                new EncoderPose(
-                        new Pose2d(0, 0, Math.PI / 2),
-                        c.forwardMetersPerTick,
-                        c.lateralMetersPerTick,
-                        c.maxTicksPerSecond);
+        pose = new EncoderPose(new Pose2d(0, 0, Math.PI / 2), c);
         telemetry.addLine(
                 "Raise chassis. Hold both bumpers + X FL / Y FR / A RL / B RR. Release to stop.");
+    }
+
+    static String classify(int delta, boolean crossed) {
+        if (crossed) return " check idle channels / wiring";
+        if (Math.abs((long) delta) < 2) return " insufficient movement / noise";
+        return delta < 0 ? " REVERSED" : " positive motion only; verify travel";
     }
 
     public void loop() {
@@ -50,17 +51,9 @@ public final class DriveEncoderDiagnostic extends OpMode {
                 int[] end = io.positions();
                 int delta = end[selected] - origin[selected];
                 boolean crossed = false;
-                for (int i = 0; i < 4; i++)
+                for (int i = 0; i < pose.layout.count; i++)
                     if (i != selected && end[i] != origin[i]) crossed = true;
-                result =
-                        names[selected]
-                                + ": "
-                                + delta
-                                + (crossed
-                                        ? " check idle channels / wiring"
-                                        : delta == 0
-                                                ? " no response"
-                                                : delta < 0 ? " REVERSED" : " positive");
+                result = names[selected] + ": " + delta + classify(delta, crossed);
                 selected = -1;
             }
             int[] ticks = io.positions();

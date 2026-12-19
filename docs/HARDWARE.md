@@ -140,7 +140,7 @@ mechanism without verifying its clearance, travel and load retention.
 
 ## Competition acceptance
 
-**ITOBOT-COMPETITION-005 — Fiziksel kabul sırası.** Başlangıçta yalnız bağlı liftin mevcut hareket onayı korunur. Ortak mil hız hedefi ve kontrol katsayıları, atış menzili, enkoder dönüşümleri, rota ve süreler ölçülmemiştir. Her satıra tarih, operatör, commit, robot revizyonu, Hub firmware, batarya, ölçüm, gözlenen sapma ve karar yazın. Değişen donanım ve ayarların onaylarını geri alın. Alanı boşaltın, ilk denemelerde robotu sabitleyin, yüklü denemelerde güvenli bir atış alanı kullanın. Her adımda STOP deneyin. Kablo veya mekanizma müdahalesinden önce enerjiyi kesin.
+**ITOBOT-COMPETITION-006 — Fiziksel kabul sırası.** Başlangıçta yalnız bağlı liftin mevcut hareket onayı korunur. Ortak mil hız hedefi ve kontrol katsayıları, atış menzili, enkoder dönüşümleri, rota ve süreler ölçülmemiştir. Her satıra tarih, operatör, commit, robot revizyonu, Hub firmware, batarya, ölçüm, gözlenen sapma ve karar yazın. Değişen donanım ve ayarların onaylarını geri alın. Alanı boşaltın, ilk denemelerde robotu sabitleyin, yüklü denemelerde güvenli bir atış alanı kullanın. Her adımda STOP deneyin. Kablo veya mekanizma müdahalesinden önce enerjiyi kesin.
 
 ### 1. Kablolama ve mevcut işlevler
 
@@ -149,22 +149,54 @@ mechanism without verifying its clearance, travel and load retention.
 - [ ] **ITOBOT: Test TeleOp** ile X/Y, basılı START, iki tuş birlikte, LT/RT ve çift tetik davranışını kontrol edin. Shooter ve feeder sıfırda kalmalı. Lift INIT ve START sırasında hareket etmemeli. STOP yeni servo konumu istemez. PWM torku kalabilir. Tek taraf PWM hatasında yük düşebilir. Yeniden kalibrasyon gerekirse yalnız bağlantı kolları sökülmüşken yukarıdaki **Lift Position Test** sırasını uygulayın.
 - [ ] **ITOBOT Diag: Intake** içinde RT ileri, LT geri, ikisini bırakmak duruş, üst sınır %25. Bu tanılama ile TeleOp tetiklerinin işlevleri farklıdır.
 
-### 2. Sürüş, enkoder ve IMU
+<a id="odometry"></a>
 
-- [ ] Şasi sehpada. **ITOBOT Diag: Drive Motor Direction** içinde A/B/X/Y sırasıyla FL/FR/RL/RR, basılıyken %15. Ardından **ITOBOT: Drive Encoder Diagnostic** açın. Tüm tuşları bırakıp LB+RB ile X/Y/A/B kullanın. Bu kez sıralama FL/FR/RL/RR. Tek seçim, %15 güç, en fazla 700 ms. Seçilen teker doğru yönde dönmeli, yalnız kendi SDK sayacı pozitif artmalı. İkinci seçim, bırakma veya süre sınırı hareketi kesmeli.
-- [ ] **ITOBOT Diag: IMU** içinde A sıfırlar. Fiziksel logo ve USB yönünü ayarlayın. Saat yönünün tersine pozitif yaw, ±180° geçişi ve dururken sapmayı kaydedin. **ITOBOT Diag: Drive Bring-Up** sol çubukla ileri/yan, sağ X ile dönüş, en fazla %25. B ile yön tutmayı Test TeleOp içinde kontrol edin. Pozitif yaw sapmasını saat yönünde düzeltmeli.
-- [ ] Zeminde iki yönde ölçülü ileri ve sağ hareketler için başlangıç ve bitiş tick değerlerini kaydedin. Motor devri başına sayım, toplam redüksiyon ve yüklü çap ile teorik çevre/sayım oranını karşılaştırın. Boşta dönen tekerle mesafe kalibre etmeyin. SDK yönü zaten uygulanmıştır. RUN_WITHOUT_ENCODER sürüş gücü seçimi, pozisyon okunmasına engel olmaz.
+### 2. Üç enkoder ve REV IMU ile sürüş ölçümü
 
-| Büyüklük | Hesap |
+1. Enerji kesikken FL sürtünmesini, bağlantıları ve rulmanları inceleyin. Şasiyi sehpaya alın. **ITOBOT: Drive Encoder Diagnostic** içinde START sonrası tuşları bırakın. LB+RB ile X FL, Y FR, A RL, B RR. Her darbe %15 ve en çok 700 ms. Hareketi gözle kontrol edin. FL, FR, RL kendi sayacını pozitif artırmalı. ±1 tik gürültü sayılır. RR motoru dönmeli, RR sayacı arızalı kabul edilir. Takılma, yön hatası veya çapraz kablolamada zemine geçmeyin. **ITOBOT Diag: IMU** ile montajı ve sola dönüşte pozitif yaw işaretini doğrulayın.
+2. Oyun yüküyle boş ve düz alanda şasinin merkez izdüşümünü ve ileri eksenini bantla işaretleyin. Geri ve dönüş alanını da boşaltın. Ön ToF yalnız `Safety.FRONT_TOF_VERIFIED` onayıyla devrededir. Arkada ve yanda koruma yoktur. Güç vermeden log kaydını başlatın. `adb devices -l` ile doğruladığınız Robot Controller seri numarasını kullanın.
+
+```sh
+adb -s CONTROL_HUB_SERI logcat -v raw -s ITOBOT_ODOMETRY:I > odometry.txt
+```
+
+3. TeleOp **ITOBOT: Odometry Calibration** seçin. INIT, START, tuşları bırakın. Gamepad 1 üzerinde LB+RB ve tek D-pad yönünü basılı tutun. Yukarı ileri, aşağı geri, sağ saat yönü, sol saat yönünün tersi. İlk güç %15. X basılı %20, A basılı %25. Hız seçimini darbe boyunca değiştirmeyin. Bir darbe en çok 1,5 s, oturum 60 s. B veya arming tuşlarından birini bırakmak gücü sıfırlar. Frenlemeyi kaydetmek için durana kadar bekleyin. Yeniden başlatmak için iki tamponu, B ve yönleri bırakın. STOP oturumu bitirir. Arıza halinde nedenini araştırın. Süreler güvenlik sınırıdır.
+4. Her güç ve yön için tekrarlayın. Tam duruştan tam duruşa merkez farkının ilk eksendeki izdüşümünü mezurayla ölçün (D metre, geri negatif). İlk eksene dik sapmayı ayrıca ölçün. Yön değişimini zemindeki iki doğrultudan açıölçerle okuyun. Birden fazla tur varsa sayın. CCW pozitif. Bu fiziksel açıyı radyana çevirip IMU toplam açısındaki değişimle karşılaştırın. Belirgin kavisli koşuyu düz ölçeğe katmayın. FL takılmasını katsayı ile örtmeyin.
+5. Kayıtta `raw` sırası FL, FR, RL, RR. `used` seçilen kanallardır. RR yalnız ham kayıttır. `ns` monoton zaman, `yaw/dh/total` radyan, F ileri, R saat yönü. Komutlar yeni çıkışı, sayaçlar önceki hareketi gösterir. `delta`, `pairTicks` ve `dh` tek kontrol çevrimine aittir. Kayıt aralığı en az 50 ms, komut değişikliği ve son kayıtta ek satır vardır. Satırlar arası hesapta `raw` farkını işaretli 32 bit sarımla ve `ns` farkını saniye cinsinden kullanın. `coastMotion` sıfır güçte hareketi işaretler, frenlemede beklenebilir. Kalibrasyonsuz poz, hız ve metrik farklar NaN kalır. Voltaj yaklaşık 200 ms aralıklı son ölçümdür. `Δloops / Δt`, `loopMs` ve `maxMs` ile 50 Hz hedefini gerçek yükte kontrol edin.
+
+#### Hesaplar ve kilit sırası
+
+`auto/Calibration.java` içinde `layout=THREE_WHEEL_IMU_RR_EXCLUDED` kalsın. Onarım sonrası `FOUR_WHEEL_IMU` için bütün ölçümleri yeniden yapın. Çalışırken profil değişmez. SDK polariteyi zaten uygular. Üç enkoderde L=(FL+RL)/2 ve R=FR, dört enkoderde R=(FR+RR)/2.
+
+| Alan | Ölçüm ve hesap |
 |---|---|
-| İleri tick | (ΔFL + ΔFR + ΔRL + ΔRR) / 4 |
-| Sağa tick | (ΔFL − ΔFR − ΔRL + ΔRR) / 4 |
-| forwardMetersPerTick | İşaretli ileri mesafe (m) / ileri tick |
-| lateralMetersPerTick | İşaretli sağ mesafe (m) / sağa tick |
-| maxTicksPerSecond | Ölçülen en yüksek mutlak teker hızı ve örnekleme payı |
+| `forwardMetersPerTick` | D / ((L+R)/2) oranının tekrarlı düz gidiş ve dönüşlerde medyanı. Burada L ve R tik farkıdır. |
+| `scale[]` | Başlangıçta 1. Yalnız bağımsız doğrulanmış kalıcı ölçü farkında tekerin medyan (D / Δtik) değerini ortak ölçeğe bölün. Sonraki hesaplarda her teker için metre = Δtik × ortak ölçek × scale[i]. |
+| `trackMeters` | Yerinde dönüşlerde (R−L) / dışarıdan ölçülen işaretli açı (rad). L ve R metre. İki yönde pozitif ve tekrarlanabilir olmalı. Bu etkin değer zemine bağlıdır. |
+| `maxTicksPerSecond`, `maxYawRate` | Tüm geçerli kanallarda en yüksek mutlak tik/s ve IMU rad/s. Kısa çevrimlerin ölçüm belirsizliği ve doğrulanmış payı dahil edin. |
+| `maxPairMps`, `maxYawResidual` | Sağlıklı koşularda mutlak (FL−RL)/Δt ve (R−L)/(trackMeters·Δt)−Δyaw/Δt büyüklüklerinin üst sınırlarını ölçün. Dört kanalda FR−RR farkını da değerlendirin. Kalkış ve frenlemeyi dahil edin. Sürekli 400 ms aşım durdurur. |
+| `stallPower` | Yüklü durumda her gerekli tekerin 400 ms içinde doğru yönde güvenilir biçimde en az iki tik ürettiği güç. Yol gücünden küçük olmalı. |
+| `forwardMps`, `reverseMps` | Seçilen `pathPower` seviyesinde (varsayılan %20, X) kararlı bölgede v=(L+R)/(2Δt). İki yön için ayrı, tekrarlanabilir pozitif hız büyüklüklerini kullanın. Plato yoksa tahmin girmeyin. |
+| `accel`, `decel` | Kalkışta ve komut sıfırlandıktan sonra BRAKE altında hız büyüklüğünün zamana göre eğimini ölçün. İki yönde erişilebilir ihtiyatlı pozitif büyüklükler (m/s²). |
+| `turnRate`, `lookaheadMeters`, `abortMeters` | Güvenli dönüş hızı maxYawRate altında olmalı. Bakış mesafesini deneme geometrisi ve frenlemeye göre seçin. İzinli sapmayı robotun süpürdüğü alan, durma mesafesi ve kayma payı çıktıktan sonra belirleyin. |
+| `positionTolerance`, `headingTolerance` | Sırasıyla inç ve radyan. Başlangıç yazılım sınırları 0,35 inç ve 2°. Saha ölçümüyle doğrulayın. |
 
-- [ ] Değerleri `auto/Calibration.java` içine girip yeniden derleyin. İleri-geri, yan dönüş, kare, çapraz ve yerinde dönüşte bağımsız ölçümle kontrol edin. Teşhiste ilk yön 90°. +X sağ, +Y RED başlangıç duvarından ileri, yaw +X ekseninden saat yönünün tersine radyan. Köprü Pedro'ya inç ve inç/s verir. Yer kayması enkoderle tek başına tespit edilemez.
-- [ ] İsteğe bağlı ön sensörler için ayrı engel deneyi yapın. Ancak gerçek eşikler kaydedilince `Safety.FRONT_TOF_VERIFIED` açılabilir. TeleOp'ta en yakın geçerli okuma ileri bileşeni sınırlar. İki okuma da geçersizse uyarı verir ve sürücünün komutunu korur. Otonom ileri harekette sınırlama veya iki okumanın kaybı görevi durdurur. Arka ve yan koruma yoktur.
+Önce odometri alanlarıyla yeniden derleyin. Onayları kapalı tutarak farklı mesafelerde mezura ve açı testini tekrarlayın. Yön, artık hatalar, pasif sürüklenme ve gecikmeler kabul edilirse `encodersVerified` açılabilir. Yalnız güvenli izole saha, ölçülmüş sınırlar ve operatör onayıyla `pathTestApproved` açıp yeniden derleyin. Atıcı ve görev onayları bağımsızdır.
+
+#### İzole yol deneyi
+
+AUTO **ITOBOT: Navigation Path Test** içinde INIT sırasında D-pad sol/sağ seçer. Her koşuda (0,0) noktasına +Y yönünde yerleştirin. +X sağ, yön +X'ten CCW, başlangıç 90°. START tek senaryoyu çalıştırır. B iptal eder. STOP her zaman kullanılabilir. Her denemede dışarıdan son poz, açı, tepe sapma ve fren mesafesini ölçün. İlk hatada sonraki denemeye geçmeyin.
+
+| Sıra | Senaryo ve hedef (metre) |
+|---|---|
+| 1–2 | FORWARD (0,1) ve REVERSE (0,−1) |
+| 3–4 | TURN_90 sola 90° ve TURN_180 yarım tur |
+| 5–6 | CURVE (0.6,0.6) ve REVERSE_CURVE (−0.6,−0.6). Son yön 0° |
+| 7 | S_CURVE (0.5,1). Son yön 90° |
+| 8 | MULTI (0,0.6) ardından (0.5,1.1). Son yön 0° |
+| 9 | FINAL_HEADING (0,0.6) ardından 0° |
+
+`Settled` için son konum ve yön toleransta, güçler sıfır, hız 0,025 m/s ve açısal hız 5°/s altında 150 ms kalmalı. Etap sınırı 12 s ve toplam 29 s. Sapma, hedefi aşma, geçersiz sensör, engel koruması veya süre aşımı başarısızlıktır. Yazılım sonucu fiziksel kabul yerine geçmez.
 
 <a id="shared-shaft"></a>
 
@@ -224,16 +256,11 @@ Referans koordinatları inç ve derece cinsindendir. P3 son yönü görselleşti
 | P6 |56.6522|108.7096|-89.0156|line|
 | P7 |11.8526|106.7255|-177.4641|line|
 
-- [ ] Robotun gövde, tampon, servo kolu ve köşelerinin süpürdüğü alanı tüm eğrilerde, dönüşlerde ve en kötü izinli bağlantı sapmasında ölçün. HIVE, FLOWER, saha sınırları, diğer robotlar ve park izi için pay bırakın. Merkez çizgisi açıklık kanıtı sağlamaz. RED rotasını BLUE olarak kullanmayın.
-- [ ] `DRIVE_ENCODER_IMU_VISION` için `encodersVerified` yalnız ölçüm sonrası açılır. Kütle (massKg), ileri/yan azami hızlar (forwardIps, lateralIps) ve BRAKE altında negatif yavaşlamalar (forwardDecel, lateralDecel, inç/s²) gerekir. [Pedro Core 2.1.2](https://repo.maven.apache.org/maven2/com/pedropathing/core/2.1.2/) ilk kazançlarını düşük güçte robot üzerinde ayarlayın. Hedef ve yol başlangıcı toleranslarını ölçün. `connectionIn` ve `connectionRad` ölçülen pozdan güvenli bağlantı sınırlarıdır.
-- [ ] **ITOBOT: Path Test** ile `testPath` ve `pathTestApproved` üzerinden tek etap seçin. P1, P2, P4, P5, P6, PARK için önceki noktadan başlayın. P4 başlangıcı P2 konumu ve 180°, doğrudan P6 başlangıcı P4'tür. INIT konumunu kontrol edin. P3 ayrı FLOWER denemesidir. Hedefte yön, son konum, son eğri parametresi ve 150 ms duruş kontrol edilir. Takipçinin bırakması tek başına başarı sayılmaz. Hedefe zorla poz ataması yapılmaz.
-- [ ] `IMU_VISION_TIMED` yalnız tanılama içindir. `Calibration` kurucusunda kullanılacak etaplar için `timed.put(stage, new Leg(right, forward, durationMs))` kayıtlarını gerçek deneylerden doldurun. FACE yalnız IMU kullanır. Hareket süresi ve 150 ms duruş etap sınırına sığmalıdır. `timedVerified` kontrollü ölçüm gerektirir. XY gösterilmez, profil arızada kendiliğinden değişmez. Zamanlı geri çekilme sonunda lift DOWN konumunda kalır. Açıklığı elle kontrol edin.
-- [ ] **ITOBOT: Flower Maneuver Test** başlangıcı P2. Başlangıçta liftin güvenli UP konumunda olduğunu doğrulayın. Önce `cycles=0` kullanın. Ön yükün bir kısmı içeride kalsa bile robotun kontrol ettiği toplamı mekanik olarak dört ile sınırlayın. Sıkışma ve dış yüzeylerde taşımayı da değerlendirin. Ancak bu koşul doğrulanınca `capacityLimited` kullanılabilir. Önce Test TeleOp ile Y = DOWN (0,0) komutunun mekanizmayı toplama konumuna açtığını, X = UP (1,0) komutunun geri topladığını operatör doğrulamalı. Yük altında `deployMs` ve `retractMs` sürelerini payla ölçün. Bu onay alınana kadar `deployDownVerified` kapalı kalır. `deployDownVerified`, `exitVerified` ve `flowerTestApproved` ayrı kontrollerdir. Bağlı liftin tüm hareketini tekrar sınayın.
-- [ ] P3'ten +X yönünde güvenli geri mesafeyi `clearanceIn` olarak ölçün. P2 ve P3 arasındaki X farkı yalnız 5,848 inçtir. Daha fazla açıklık gerekiyorsa rotayı yeniden ölçün. Son yanal uçta dahi dönmeden geri çıkma ve P2 X toleransına dönme şarttır. Yaklaşma, tarama ve düz geri çıkış boyunca DOWN korunur. Ölçülen açıklık ve 150 ms duruş sonrası UP verilir. Hareketin tamamlandığını konum sensörü doğrulamıyor. P4 için en az `retractMs` boyunca hareketsiz beklenir. Lift açıkken açı bozulursa robot durur. STOP sonrası harekete elle müdahaleden önce yükü emniyete alın.
-- [ ] Ölçülmüş `amplitudeIn` konum toleransından büyük olmalı. Genlik ve tolerans toplamı 2 cm'yi geçmemeli. Bu bir yazılım kesme sınırıdır. Kayma ve fren mesafesi için ayrıca pay gerekir. Yaklaşma ve tarama bütçesi 3 s. En çok iki sol–sağ–merkez çevrimi. Zamanlı tanılama gerçek genliği ölçemez.
-- [ ] Orijinal P1–P7 geometrisi korunur. P3 sonrasında güvenli geri çıkış zorunludur. P4 eğrisi bu ölçülen konumdan başlar. İsteğe bağlı `directP6` seçimi P5'i atlar. P4–P6 merkez çizgisi yaklaşık 47,35 inçten 29,86 inçe iner. Yaklaşık 176° dönüşte tüm robot izini bağımsız doğrulamadan `directVerified` açmayın. Park P7'ye yalnız P6 bölgesinden girilir.
+**Donanım kilidi.** P1 düz, P2 ve P4 Bézier, P5–P7 doğrusal referanslardır. P2 ve P4 giriş teğetleri, P5–P6 ile P6–park yön değişimleri ve opsiyonel doğrudan P4–P6 bağlantısı gövdenin dönüş alanı ölçülmeden kullanılamaz. Bağımsız yön interpolasyonu kaldırıldı. Görüş yalnız yerinde dönebilir. Sonraki yol ölçülen pozdan başlamalı ve bağlantı hatası sınırda kalmalıdır. Park için P6 yaklaşımı gerekir. RED rotasını BLUE olarak kullanmayın.
 
-### 6. Otonom olay sırası ve yayın kararı
+P3 yerel düz yaklaşım gerektirir. P2 ve P3 arasında yaklaşık 5,848 inç X ve 0,105 inç Y farkı vardır. LEFT, RIGHT ve CENTER eski yanal taramadır. Üçü de hata verir. Tarama yerine lift açıkken dönüş yapılmaz. Yeni toplama geometrisi, gövde ve lift izi, düz geri çıkış açıklığı, mekanik kapasite ve süreler doğrulanana kadar **ITOBOT: Flower Maneuver Test** ve **ITOBOT: Auto Competition** hiçbir ayar kombinasyonuyla başlatılamaz. Lift komutu yaklaşma öncesi DOWN, geri çıkış boyunca DOWN, ölçülen açıklık ve duruş sonrası UP olmalı. P4 için toparlanma süresi beklenmeli. Operatör fiziksel yönü doğrulamalıdır.
+
+### 6. Kilitli görevin referans sırası ve süre bütçesi
 
 [Oyun ayrıntıları](https://ftc-resources.firstinspires.org/ftc/game/manual-10) ve [oyun kuralları](https://ftc-resources.firstinspires.org/ftc/game/manual-11) için etkinlikteki son güncellemeyi kontrol edin. Başlangıçta robot dört POLLEN ile temas eder. G407 aynı anda en fazla dört oyun parçası kontrolüne izin verir. G417 ve G418 kapsamında yalnız yukarı bakan CELL hedeflenir ve FLOWER altından yalnız POLLEN alınır. G402 rakip otonomuna müdahaleyi yasaklar. G305 gereği Driver Station AUTO sayacını 30 saniyeye ayarlayın.
 
@@ -243,7 +270,7 @@ Referans koordinatları inç ve derece cinsindendir. P3 son yönü görselleşti
 | FIRST | 6 s | RED CELL kilidi ve dört besleme denemesi. Kalan çevrim bütçesi yoksa yerinde duruş |
 | P2, FACE | 5,5 s ve 2,5 s | Toplama öncesi konum, 180° ve duruş |
 | DEPLOY | 3 s | DOWN (0,0) komutundan sonra `deployMs` bekleme |
-| Intake, P3, tarama | Toplam 3 s, yanal adım başına 1,2 s | Yavaş giriş ve sınırlı tarama. Bütçe dolarsa enkoderle geri çıkış |
+| Intake, P3, tarama | Toplam 3 s, yanal adım başına 1,2 s | Eski tarama yasak. Yeniden tasarım gerekiyor |
 | RETREAT, RETRACT | Her biri 3 s | DOWN korunarak dönmeden geri çıkış, açıklık ve duruş sonrası intake kapalı, UP (1,0) ve `retractMs` bekleme |
 | P4, P5, P6 | 7 s, 4,5 s, 5 s | Koridor ve ikinci atış konumu. Onaylı kısa rotada P5 yok |
 | SECOND | En çok 6 s | Yeniden kilit ve en fazla dört deneme. Park rezervinde kesilir |
@@ -253,7 +280,6 @@ Süreler ayrı hata sınırlarıdır. Toplamları bir maç planı vermez. Başla
 
 - [ ] P6'dan en kötü izinli görüş sapmasıyla park süresini ölçün. `parkMs` pay dahil 5 saniyeden kısa olmalı. `remainingCycleMs` tüm P2–P7 çevrimi için ölçülen kötü durum süresini park dahil kapsamalı. Ön yükten sonra yeterli süre yoksa robot orada durur. P6 öncesinden kestirme park yoktur.
 - [ ] Kontrollü alanda azalan batarya, hedef kaybı, yanlış renk, HIVE devrilmesi, enkoder/IMU kaybı, geciken hareket ve her aşamada STOP sınayın. Enerjili kablo sökmeyin. Hata enjeksiyonunu test yapılandırmasında yapın. İlk hedef zaman aşımı durdurur. İkinci hedef zaman aşımı geçerli bağlantı varsa parka geçer. Tüm hareket arızalarında motorları kontrol edin. Lift son komutu koruyabilir.
-- [ ] Bütün alt sistemler ve park ayrı ayrı geçince gözetimli tam rota denemesi için `redCompetitionApproved` açılabilir. Zaman, parça kontrolü, duruş ve mekanik açıklık tekrarlı gerçek koşul testleriyle kanıtlanana dek yarışma NO-GO. Onayları düzeltmeden başlangıç kilidini atlamayın.
 
 Kayıt şablonu her denemede bir satır kullanır.
 
