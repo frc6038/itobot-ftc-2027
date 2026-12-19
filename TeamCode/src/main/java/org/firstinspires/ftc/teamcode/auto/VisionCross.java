@@ -15,7 +15,7 @@ final class VisionCross {
     enum Frame { CAMERA, ROBOT, SHOOTER }
 
     static final String[] IDS = {"RED SCORING", "RED AUDIENCE", "BLUE SCORING", "BLUE AUDIENCE"};
-    final MotionSequence route = new MotionSequence(MotionSequence.Scenario.CORNER);
+    final MotionSequence route;
     final String id;
     final VisionMount camera, shooter;
     final Frame frame;
@@ -44,6 +44,13 @@ final class VisionCross {
     private int frames;
 
     VisionCross(int target, Frame frame, VisionMount camera, VisionMount shooter, double desiredRange) {
+        this(target, frame, camera, shooter, desiredRange, null);
+    }
+
+    VisionCross(int target, Frame frame, VisionMount camera, VisionMount shooter, double desiredRange,
+                DryRoute dry) {
+        route = dry == null ? new MotionSequence(MotionSequence.Scenario.CORNER) : new MotionSequence(dry);
+        if (dry != null && !dry.fault.isEmpty()) abort(dry.fault);
         id = IDS[target];
         this.frame = frame;
         this.camera = camera;
@@ -127,9 +134,14 @@ final class VisionCross {
                 start = now;
                 state = State.NAVIGATE;
             }
-            if (route.index == 2) state = State.APPROACH_TARGET_ZONE;
+            if (route.dry == null && route.index == 2) state = State.APPROACH_TARGET_ZONE;
             if (!route.done) return output;
             if (!route.motion.settled) return abort(route.motion.state);
+            if (route.dry != null && !route.dry.segment.align) {
+                state = State.COMPLETE;
+                reason = "Settled " + route.dry.segment;
+                return output = WheelSpeeds.STOP;
+            }
             state = State.ACQUIRE_APRILTAG;
             last = stillSince = acquiredAfter = now;
             stillYaw = yaw = heading;
@@ -143,8 +155,8 @@ final class VisionCross {
         yaw = heading;
         if (dt <= 0 || dt > .1 || Math.abs(dh) > 5 * dt + .015)
             return abort("IMU jump or loop gap");
-        headingTravel += dh;
-        if (Math.abs(headingTravel) > Math.toRadians(35)) return abort("Vision heading limit");
+        headingTravel += Math.abs(dh);
+        if (headingTravel > Math.toRadians(35)) return abort("Vision heading limit");
         yawRate += dt / (.07 + dt) * (dh / dt - yawRate);
         if (Math.abs(dh) > .002 || Math.abs(yawRate) > .05
                 || Math.abs(AngleMath.normalizeRadians(yaw - stillYaw)) > .005) {
@@ -169,6 +181,11 @@ final class VisionCross {
                 && Math.signum(output.frontLeft) * AngleMath.normalizeRadians(yaw - commandYaw) > .04)
             return abort("Wrong vision turn direction");
         if (Math.abs(pair) > 1500 * dt + 4) return abort("FL/RL mismatch");
+        if (route.dry != null) {
+            route.dry.sample(ticks, heading);
+            if (!route.dry.fault.isEmpty()) return abort(route.dry.fault);
+            if (route.dry.error > 40 * route.dry.scale) return abort("Vision endpoint displacement");
+        }
         if (now - acquiredAfter >= 8_000_000_000L) return abort("Vision timeout");
         boolean acquiring = state == State.ACQUIRE_APRILTAG;
         if (acquiring && now - acquiredAfter >= 3_000_000_000L) return abort("Acquisition timeout");

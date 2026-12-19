@@ -37,6 +37,10 @@ final class PathTracker {
         left = right = 0;
     }
 
+    static double bearingError(double dx, double dy, double heading, boolean reverse) {
+        return normalizeRadians(Math.atan2(dy, dx) - heading - (reverse ? Math.PI : 0));
+    }
+
     static double curvature(double lateral, double distanceSquared) {
         return distanceSquared < 1e-12 ? 0 : 2 * lateral / distanceSquared;
     }
@@ -144,7 +148,7 @@ final class PathTracker {
             abort("Degenerate lookahead");
             return;
         }
-        headingError = normalizeRadians(Math.atan2(lateral, forward) - (reverse ? Math.PI : 0));
+        headingError = bearingError(dx, dy, h, reverse);
         // First rotate to put the carrot in the commanded half-plane.
         if (Math.abs(headingError) > Math.PI / 3) {
             drive(0, turn(), dt);

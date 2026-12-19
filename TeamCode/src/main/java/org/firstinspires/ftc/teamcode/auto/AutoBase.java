@@ -18,6 +18,9 @@ abstract class AutoBase extends OpMode {
     private final Mission m;
     private final boolean scoring, flower;
     private Navigation nav;
+    private AutoSession session;
+    private int[] ticks;
+    private double yaw;
     private RevMecanumDriveIO drive;
     private RevImuHeadingSource imu;
     private ShooterSubsystem shooter;
@@ -36,6 +39,7 @@ abstract class AutoBase extends OpMode {
     }
 
     public void init() {
+        session = AutoSession.open(this);
         boolean liftApproved =
                 Lift.COMPETITION_ENABLED
                         && Lift.ASSEMBLED_TRAVEL_VERIFIED
@@ -46,6 +50,7 @@ abstract class AutoBase extends OpMode {
                 "Safety gate",
                 enabled ? "Approved configuration" : "LOCKED - see Calibration / RobotConfig");
         if (flower) telemetry.addLine("LOCKED: FLOWER lateral route requires redesign");
+        session.offer("mode=" + m.mode + " enabled=" + enabled + " layout=" + c.layout);
         if (!enabled) {
             m.abort("Not validated");
             return;
@@ -74,8 +79,8 @@ abstract class AutoBase extends OpMode {
     }
 
     private void sense() {
-        double yaw = imu.checkedHeadingRadians(System.nanoTime());
-        int[] ticks = nav.odom == null ? null : drive.positions(nav.odom.layout.count);
+        yaw = imu.checkedHeadingRadians(System.nanoTime());
+        ticks = nav.odom == null ? null : drive.positions(nav.odom.layout.count);
         nav.sample(System.nanoTime(), yaw, ticks);
     }
 
@@ -219,6 +224,16 @@ abstract class AutoBase extends OpMode {
             finish("Deadline");
             return;
         }
+        String detail = "progress=" + nav.progress;
+        if (aiming) {
+            TargetObservation corrected = VisionMount.previousCamera(target);
+            detail += " id=" + target.identity + " ageNs=" + (now - target.timestampNanos)
+                    + " raw=" + target.rangeMeters + "," + target.bearingRadians
+                    + " corrected=" + corrected.rangeMeters + "," + corrected.bearingRadians
+                    + " fps=" + camera.fps();
+        }
+        session.sample(m.stage + "/" + m.stage.owner, now, ticks, yaw, imu.yawRateRadiansPerSecond(),
+                nav.output, nav.output, detail);
         if (now - lastReport >= 200000000L) {
             lastReport = now;
             report(now);
@@ -291,6 +306,7 @@ abstract class AutoBase extends OpMode {
         try {
             halt();
         } finally {
+            if (session != null) session.finish("END " + m.stage + " reason=" + m.reason);
             if (camera != null) camera.close();
         }
     }

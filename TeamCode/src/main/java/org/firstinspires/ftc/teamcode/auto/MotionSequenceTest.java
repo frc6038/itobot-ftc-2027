@@ -19,9 +19,11 @@ public final class MotionSequenceTest extends OpMode {
     private RevMecanumDriveIO drive;
     private RevImuHeadingSource imu;
     private DriveSnapshot snapshot;
+    private AutoSession session;
     private long report;
 
     public void init() {
+        session = AutoSession.open(this);
         drive = new RevMecanumDriveIO(hardwareMap);
         imu = new RevImuHeadingSource(hardwareMap);
         init_loop();
@@ -71,6 +73,8 @@ public final class MotionSequenceTest extends OpMode {
                 finish("Front guard");
                 return;
             }
+            session.sample(sequence.leg() + "/" + sequence.motion.state, now, ticks, yaw,
+                    imu.yawRateRadiansPerSecond(), output, output, "");
             if (!previous.equals(sequence.motion.state) || now - report >= 50_000_000L) {
                 status(output);
                 report = now;
@@ -109,6 +113,7 @@ public final class MotionSequenceTest extends OpMode {
                     m.travel[0] - m.travel[2], turn.recovery);
             telemetry.addData("Turn watchdog", turn.watchdog());
         }
+        if (sequence.done) session.finish(msg);
         RobotLog.ii("ITOBOT_ODOMETRY", "MotionSequence " + msg);
         telemetry.addData("Scenario / step", "%s %d %s", sequence.scenario, sequence.index + 1, leg);
         telemetry.addData("Target / actual", "%.2f %.2f %s", target, actual, straight ? "ticks" : "rad");
@@ -129,6 +134,7 @@ public final class MotionSequenceTest extends OpMode {
         } finally {
             if (snapshot != null) snapshot.close();
         }
+        if (sequence == null && session != null) session.finish("FTC STOP before start");
         if (sequence != null && !sequence.done) {
             sequence.abort("FTC STOP");
             status(WheelSpeeds.STOP);

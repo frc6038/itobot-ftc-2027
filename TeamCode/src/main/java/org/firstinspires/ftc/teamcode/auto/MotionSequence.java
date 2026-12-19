@@ -37,14 +37,22 @@ final class MotionSequence {
     }
 
     final Scenario scenario;
+    final DryRoute dry;
     MotionPrimitive motion;
     int index;
     boolean released, active, done;
     private long start;
 
     MotionSequence(Scenario scenario) {
+        dry = null;
         this.scenario = scenario;
         motion = leg().create();
+    }
+
+    MotionSequence(DryRoute dry) {
+        scenario = null;
+        this.dry = dry;
+        motion = new MotionPrimitive.Straight();
     }
 
     Leg leg() {
@@ -53,6 +61,7 @@ final class MotionSequence {
 
     WheelSpeeds abort(String reason) {
         done = true;
+        motion.settled = false;
         return motion.end(reason);
     }
 
@@ -60,10 +69,11 @@ final class MotionSequence {
         if (done) return WheelSpeeds.STOP;
         if (abort || active && !held) return abort("Operator abort");
         if (active && now - start >= 29_000_000_000L) return abort("Sequence timeout");
-        if (motion.settled) {
+        if (dry == null && motion.settled) {
             index++;
             motion = leg().create();
         }
+        boolean starting = !active;
         if (!active) {
             if (clear && motion.ready) released = true;
             if (released && held) {
@@ -71,10 +81,28 @@ final class MotionSequence {
                 start = now;
             }
         }
-        int request = active && motion.ready ? leg().sign : 0;
+        if (dry != null && active) {
+            if (ticks == null || ticks.length != 3 || !Double.isFinite(yaw))
+                return abort("Invalid drive sensors");
+            if ((starting || motion.settled) && !motion.stillAtBoundary(now, ticks, yaw))
+                return abort("Motion or stale sensors at dry route boundary");
+            dry.sample(ticks, yaw);
+            if (!dry.fault.isEmpty()) return abort(dry.fault);
+            if (starting || motion.settled) {
+                MotionPrimitive next = dry.next(motion);
+                if (!dry.fault.isEmpty()) return abort(dry.fault);
+                if (next == null) {
+                    done = true;
+                    return WheelSpeeds.STOP;
+                }
+                if (!starting) index++;
+                motion = next;
+            }
+        }
+        int request = active && motion.ready ? (dry == null ? leg().sign : dry.direction) : 0;
         WheelSpeeds output = motion.step(now, ticks, yaw, request);
         if (motion.done) {
-            done = !motion.settled || index == scenario.legs.length - 1;
+            done = !motion.settled || dry == null && index == scenario.legs.length - 1;
         } else if (motion.sign == 0) {
             if (!motion.ready) released = false;
             motion.state = active ? "Checking standstill"

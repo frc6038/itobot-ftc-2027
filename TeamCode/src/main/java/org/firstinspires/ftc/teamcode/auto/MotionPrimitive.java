@@ -68,6 +68,11 @@ abstract class MotionPrimitive {
         return control(now, dt);
     }
 
+    final boolean stillAtBoundary(long now, int[] ticks, double heading) {
+        return now > last && now - last <= 100_000_000L && java.util.Arrays.equals(prior, ticks)
+                && Math.abs(AngleMath.normalizeRadians(heading - yaw)) <= .002;
+    }
+
     final void begin(long now, int direction) {
         sign = direction;
         start = checkTime = now;
@@ -81,16 +86,26 @@ abstract class MotionPrimitive {
 
     abstract WheelSpeeds control(long now, double dt);
 
+    static double forwardTicks(int fl, int fr, int rl) {
+        return (fl + 2.0 * fr + rl) / 4;
+    }
+
     static final class Straight extends MotionPrimitive {
         static final int TARGET = 400;
+        private final DryRoute path;
+
+        Straight() { this(null); }
+        Straight(DryRoute path) { this.path = path; }
 
         @Override
         WheelSpeeds control(long now, double dt) {
             double old = position;
-            position = (travel[0] + 2.0 * travel[1] + travel[2]) / 4;
+            position = forwardTicks(travel[0], travel[1], travel[2]);
             speed += dt / (.07 + dt) * ((position - old) / dt - speed);
-            double remaining = TARGET - sign * position;
-            if (now - start >= 4_000_000_000L || remaining < -100) return end("Travel limit");
+            double remaining = path == null ? TARGET - sign * position : path.remainingTicks();
+            if (path != null && (position > 5100 || !braking && remaining > 40
+                    && Math.abs(path.steering) > Math.toRadians(10))) return end("Path heading/travel limit");
+            if (now - start >= (path == null ? 4_000_000_000L : 18_000_000_000L) || remaining < -100) return end("Travel limit");
             if (Math.abs(turn) > Math.toRadians(10)) return end("Heading limit");
             if (Math.abs(travel[0] - travel[2]) > 60) return end("FL/RL mismatch");
             for (int n : travel) if (sign * n < -5) return end("Reversed encoder");
@@ -111,12 +126,13 @@ abstract class MotionPrimitive {
             }
             if (braking) {
                 if (now - stillSince >= 250_000_000L)
-                    return settle(Math.abs(remaining) <= 40 && Math.abs(turn) <= Math.toRadians(3));
+                    return settle(Math.abs(remaining) <= 40 && (path != null || Math.abs(turn) <= Math.toRadians(3)));
                 return WheelSpeeds.STOP;
             }
             double ramp = (now - start) * 1e-9 * .75;
             double power = Math.min(ramp, Math.min(.30, .18 + remaining * .001));
-            double correction = Math.max(-.05, Math.min(.05, .7 * turn));
+            double headingError = path == null ? turn : remaining <= 40 ? 0 : -path.steering;
+            double correction = Math.max(-.05, Math.min(.05, .7 * headingError));
             correction = Math.copySign(Math.min(Math.abs(correction), power / 3), correction);
             return AutoDrive.mix(sign * Math.min(power, .30 - Math.abs(correction)), correction);
         }

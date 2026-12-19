@@ -16,12 +16,14 @@ public final class StraightTickTest extends OpMode {
     private RevMecanumDriveIO drive;
     private RevImuHeadingSource imu;
     private DriveSnapshot snapshot;
+    private AutoSession session;
     private final MotionPrimitive.Straight run = new MotionPrimitive.Straight();
     private WheelSpeeds output = WheelSpeeds.STOP;
     private boolean released;
     private long report;
 
     public void init() {
+        session = AutoSession.open(this);
         drive = new RevMecanumDriveIO(hardwareMap);
         imu = new RevImuHeadingSource(hardwareMap);
         telemetry.addLine("Clear both directions. After START release controls, then hold LB+RB + up/down. B abort.");
@@ -63,6 +65,8 @@ public final class StraightTickTest extends OpMode {
                 return;
             }
             output = wheels;
+            session.sample("Straight/" + run.state, now, ticks, yaw, imu.yawRateRadiansPerSecond(),
+                    wheels, output, "ticks=" + run.position);
             if (now - report >= 50_000_000L) {
                 status();
                 report = now;
@@ -80,6 +84,7 @@ public final class StraightTickTest extends OpMode {
                 System.nanoTime(), run.sign * MotionPrimitive.Straight.TARGET, run.position,
                 run.sign * MotionPrimitive.Straight.TARGET - run.position, run.yaw, -run.turn, run.speed,
                 run.travel[0], run.travel[1], run.travel[2], output.frontLeft, output.frontRight, run.state);
+        if (run.done && session != null) session.finish(msg);
         RobotLog.ii("ITOBOT_ODOMETRY", "StraightTick " + msg);
         telemetry.addLine(msg);
         telemetry.update();

@@ -15,6 +15,7 @@ final class DriveSnapshot {
     private int changed;
 
     DriveSnapshot(HardwareMap map, int count) {
+        if (count != 3 && count != 4) throw new IllegalArgumentException("Encoder layout");
         counts = new int[count];
         hubs = map.getAll(LynxModule.class);
         previous = new LynxModule.BulkCachingMode[hubs.size()];

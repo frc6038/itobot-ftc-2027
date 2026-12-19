@@ -29,11 +29,13 @@ public final class PathTest extends OpMode {
     private RevImuHeadingSource imu;
     private Trial trial;
     private DriveSnapshot snapshot;
+    private AutoSession session;
     private long report;
     private int samples;
     private double peakMs;
 
     public void init() {
+        session = AutoSession.open(this);
         drive = new RevMecanumDriveIO(hardwareMap);
         imu = new RevImuHeadingSource(hardwareMap);
         display();
@@ -89,6 +91,8 @@ public final class PathTest extends OpMode {
                 finish();
                 return;
             }
+            session.sample(selected + "/" + trial.leg, now, ticks, yaw, trial.pose.omega, trial.output,
+                    trial.output, "progress=" + (trial.tracker == null ? 0 : trial.tracker.progress));
             if (now - report >= 200000000L) {
                 status();
                 report = now;
@@ -96,6 +100,7 @@ public final class PathTest extends OpMode {
                 peakMs = 0;
             }
         } catch (RuntimeException e) {
+            trial.end(e.toString());
             stop();
             throw e;
         }
@@ -149,6 +154,7 @@ public final class PathTest extends OpMode {
         try {
             if (drive != null) drive.stop();
         } finally {
+            if (session != null) session.finish("END " + (trial == null ? "FTC STOP" : trial.reason));
             if (snapshot != null) snapshot.close();
         }
     }

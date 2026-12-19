@@ -21,7 +21,7 @@ import java.util.Arrays;
 import java.util.Locale;
 
 @Autonomous(name = "ITOBOT: Vision Cross Test", group = "Diagnostics")
-public final class VisionCrossTest extends OpMode {
+public class VisionCrossTest extends OpMode {
     private static final String TAG = "ITOBOT_VISION_CROSS";
     private static final String[] FIELDS = {"Target", "Frame", "Range cm (0 off)",
             "Old cam forward cm", "Old cam left cm", "Old cam yaw deg",
@@ -33,7 +33,12 @@ public final class VisionCrossTest extends OpMode {
     private RevMecanumDriveIO drive;
     private RevImuHeadingSource imu;
     private DriveSnapshot snapshot;
-    private VisionCross cross;
+    VisionCross cross;
+    private AutoSession session;
+    private int[] counts;
+    private WheelSpeeds applied = WheelSpeeds.STOP;
+    void result() {}
+    String setup() { return ""; }
     private TargetObservation raw = TargetObservation.NONE;
     private long report;
     private double yaw, fps, loopMs, peakMs, readMs;
@@ -63,8 +68,14 @@ public final class VisionCrossTest extends OpMode {
 
     @Override
     public void init() {
-        drive = new RevMecanumDriveIO(hardwareMap);
-        imu = new RevImuHeadingSource(hardwareMap);
+        session = AutoSession.open(this);
+        try {
+            drive = new RevMecanumDriveIO(hardwareMap);
+            imu = new RevImuHeadingSource(hardwareMap);
+        } catch (RuntimeException e) {
+            session.finish("ABORT init " + e);
+            throw e;
+        }
         openedAt = System.nanoTime();
         try {
             portal = new VisionPortalVisionIO(hardwareMap, Vision.CAMERA_NAME, monitor);
@@ -86,7 +97,7 @@ public final class VisionCrossTest extends OpMode {
         return new VisionMount(settings[i] / 100, settings[i+1] / 100, Math.toRadians(settings[i+2]));
     }
 
-    private void configure() {
+    void configure() {
         cross = new VisionCross((int) settings[0], VisionCross.Frame.values()[(int) settings[1]],
                 mount(3), mount(6), settings[2] / 100);
     }
@@ -129,6 +140,14 @@ public final class VisionCrossTest extends OpMode {
         log("INIT");
     }
 
+    final void preview() {
+        sampleCamera();
+        telemetry.addData("Camera / FPS", "%s %.1f", sdk, fps);
+        telemetry.addData("Session", session.status);
+        if (cameraError != null) telemetry.addLine(cameraError);
+        if (System.nanoTime() - report >= 200_000_000L) log("INIT");
+    }
+
     private TargetObservation read() {
         return portal.getScorableTarget(cross.id.startsWith("RED") ? "RED" : "BLUE", System.nanoTime());
     }
@@ -141,10 +160,16 @@ public final class VisionCrossTest extends OpMode {
         startAt = System.nanoTime();
         cross.startCameraWait(startAt);
         sampleCamera();
+        if (session.failure != null || "opening".equals(session.status)) {
+            finish("Logging unavailable " + session.status);
+            return;
+        }
         if (cross.done() || cameraError != null) {
             finish(cameraError);
             return;
         }
+        session.offer("start target=" + cross.id + " settings=" + Arrays.toString(settings)
+                + " driveEncoders=FL,FR,RL" + setup());
         log("START");
     }
 
@@ -190,20 +215,22 @@ public final class VisionCrossTest extends OpMode {
                 }
                 return;
             }
+            if (previous == VisionCross.State.CAMERA_WAIT) log("READY");
             if (snapshot == null) {
                 snapshot = new DriveSnapshot(hardwareMap, 3);
                 cross.route.motion.state = "Release LB+RB+A and wait still";
             }
+            int legBefore = cross.route.index;
             String phase = cross.phase();
             // No detection list reads on the navigation loop. The frame monitor remains active.
             long beforeRead = System.nanoTime();
             raw = cross.route.done ? read() : TargetObservation.NONE;
             readMs = (System.nanoTime() - beforeRead) * 1e-6;
             yaw = imu.checkedHeadingRadians(System.nanoTime());
-            int[] ticks = snapshot.read(drive);
+            counts = snapshot.read(drive);
             long now = System.nanoTime();
             boolean clear = !gamepad1.left_bumper && !gamepad1.right_bumper && !gamepad1.a;
-            requested = cross.step(now, ticks, yaw, raw, clear, held(), gamepad1.b);
+            requested = cross.step(now, counts, yaw, raw, clear, held(), gamepad1.b);
             if (cross.done()) {
                 finish(null);
                 return;
@@ -217,17 +244,31 @@ public final class VisionCrossTest extends OpMode {
                 finish("Operator abort");
                 return;
             }
+            if (cross.route.done && requested != WheelSpeeds.STOP
+                    && !raw.isFresh(System.nanoTime(), Vision.MAX_TARGET_AGE_NANOS)) {
+                finish("Stale target before drive commit");
+                return;
+            }
+            if (session.failure != null || System.nanoTime() - begin >= 100_000_000L) {
+                finish(session.failure != null ? "Session failure " + session.failure : "Stale control cycle");
+                return;
+            }
             drive.setAutonomousWheelSpeeds(requested);
             if (drive.forwardLimited() || drive.forwardUnobserved()) {
                 finish("Front guard");
                 return;
             }
-            if (previous != cross.state || !phase.equals(cross.phase())
-                    || now - report >= 100_000_000L) {
-                log(previous != cross.state ? "TRANSITION" : "SAMPLE");
+            applied = requested;
+            boolean transition = previous != cross.state || !phase.equals(cross.phase())
+                    || legBefore != cross.route.index;
+            if (transition || now - report >= 100_000_000L) {
+                log(transition ? "TRANSITION" : "SAMPLE");
                 telemetry.addData("State / waypoint", "%s %d %s", cross.state,
                         cross.route.index + 1, cross.phase());
                 telemetry.addData("Camera / target", "%s %.1f FPS / %s", sdk, fps, cross.id);
+                DryRoute dry = cross.route.dry;
+                if (dry != null) telemetry.addData("Route / progress / error m", "%s P%d %.1f%% %.3f",
+                        dry.segment, dry.path, dry.progress * 100, dry.error);
                 if (cross.route.done) display();
             }
         } catch (RuntimeException e) {
@@ -258,8 +299,10 @@ public final class VisionCrossTest extends OpMode {
     private void log(String event) {
         report = System.nanoTime();
         MotionPrimitive m = cross.route.motion;
-        MotionSequence.Leg leg = cross.route.leg();
-        double error = leg.radians == 0 ? MotionPrimitive.Straight.TARGET - m.position : leg.radians - m.turn;
+        DryRoute dry = cross.route.dry;
+        String leg = dry == null ? cross.route.leg().name() : dry.segment + "/P" + dry.path;
+        double error = m instanceof MotionPrimitive.Turn ? m.sign * ((MotionPrimitive.Turn)m).angle - m.turn
+                : dry == null || dry.path == 0 ? MotionPrimitive.Straight.TARGET - m.position : dry.error;
         String timing = String.format(Locale.US,
                 " sdk=%s fps=%.2f startupMs=%.1f waitMs=%.1f frameMs=%.1f loopMs=%.2f peakLoopMs=%.2f"
                         + " tagReadMs=%.2f lb=%b rb=%b a=%b b=%b held=%b armed=%b reqL=%.4f reqR=%.4f",
@@ -277,7 +320,7 @@ public final class VisionCrossTest extends OpMode {
                     correction.angularRate, correction.sign * correction.demand,
                     correction.watchdog(), correction.recovery);
         }
-        RobotLog.ii(TAG, String.format(Locale.US,
+        String line = String.format(Locale.US,
                 "ns=%d event=%s state=%s leg=%d primitive=%s phase=%s ticks=%s turn=%.5f yaw=%.5f"
                 + " endpointError=%.5f visionTicks=%s expected=%s id=%s ageMs=%.1f coveragePct=%.1f raw=%s"
                 + " rawXYZm=%s oldXYZm=%s oldRBY=%s rawElevDeg=%.3f oldElevDeg=%.3f"
@@ -287,7 +330,17 @@ public final class VisionCrossTest extends OpMode {
                 raw.coveragePercent, measurement(raw), xyz(raw), xyz(cross.previousCamera),
                 measurement(cross.previousCamera), Math.toDegrees(raw.elevationRadians),
                 Math.toDegrees(cross.previousCamera.elevationRadians), cross.frame, measurement(cross.corrected),
-                Arrays.toString(settings), cross.output.frontLeft, cross.output.frontRight, timing, cross.reason));
+                Arrays.toString(settings), cross.output.frontLeft, cross.output.frontRight, timing, cross.reason);
+        String record = line + " enc=" + Arrays.toString(counts) + " imuRadS=" + imu.yawRateRadiansPerSecond()
+                + " owner=" + (correction != null ? "vision-turn" : cross.route.done ? cross.state.name()
+                : m.getClass().getSimpleName()) + " applied=" + applied.frontLeft + "," + applied.frontRight
+                + " FLminusRL=" + (m.travel[0] - m.travel[2])
+                + " visionFLminusRL=" + (cross.visionTravel[0] - cross.visionTravel[2]);
+        if (dry != null) record += " mPerTick=" + dry.scale + " xyh=" + dry.x + "," + dry.y + ","
+                + dry.heading + " progress=" + dry.progress + " errorM=" + dry.error;
+        if ("END".equals(event)) session.finish(record);
+        else session.offer(record);
+        RobotLog.ii(TAG, line);
     }
 
     private void finish(String why) {
@@ -304,6 +357,10 @@ public final class VisionCrossTest extends OpMode {
             telemetry.addLine("No eligible AprilTag during acquisition");
         telemetry.addData("Result", "%s %s", cross.state, cross.reason);
         telemetry.addData("Camera / target", "%s %.1f FPS / %s", sdk, fps, cross.id);
+        telemetry.addData("Session", session.status);
+        DryRoute dry = cross.route.dry;
+        if (dry != null && dry.path != 0)
+            telemetry.addData("P / progress / error m", "%d %.1f%% %.3f", dry.path, dry.progress * 100, dry.error);
         telemetry.addLine("Motors stopped. Press FTC STOP.");
         telemetry.update();
     }
@@ -314,6 +371,7 @@ public final class VisionCrossTest extends OpMode {
         closed = true;
         try {
             if (drive != null) drive.stop();
+            applied = WheelSpeeds.STOP;
             if (cross != null) {
                 if (!cross.done()) cross.abort("FTC STOP");
                 if (cross.cameraFailed && portal != null) {
@@ -324,9 +382,11 @@ public final class VisionCrossTest extends OpMode {
                         cross.reason += " / USB status unavailable: " + e;
                     }
                 }
+                result();
                 log("END");
             }
         } finally {
+            if (session != null) session.finish("ABORT cleanup interrupted");
             try {
                 if (snapshot != null) snapshot.close();
             } finally {
