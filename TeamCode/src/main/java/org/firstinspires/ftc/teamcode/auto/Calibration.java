@@ -36,16 +36,23 @@ final class Calibration {
             aimVerified,
             deployDownVerified;
     double aimOffsetRad = NaN, minRangeMeters = NaN, maxRangeMeters = NaN;
-    double connectionIn = NaN, connectionRad = NaN, clearanceIn = NaN, amplitudeIn = NaN;
+    double connectionIn = NaN, connectionRad = NaN, clearanceIn = NaN;
     // pulseMs is a single measured index, gapMs the minimum mechanical re-arm delay.
-    long deployMs, retractMs, pulseMs, gapMs, parkMs, remainingCycleMs;
+    long rearTurnMs, deployMs, retractMs, pulseMs, gapMs, parkMs, remainingCycleMs;
     // Diagnostic limits, not measured constants.
     long deadline = 29000;
     double positionTolerance = .35,
             headingTolerance = Math.toRadians(2),
             pathPower = .2,
             approach = .18;
-    int cycles = 2;
+    boolean continuityVerified, sweptEnvelopesVerified, localizationVerified, rehearsalApproved;
+    double pivotRadiusIn = NaN, freeRadiusP1In = NaN, freeRadiusP6In = NaN;
+    boolean routeAccepted() {
+        return layout == Layout.THREE_WHEEL_IMU_RR_EXCLUDED && continuityVerified
+                && sweptEnvelopesVerified && localizationVerified && positive(pivotRadiusIn)
+                && positive(freeRadiusP1In) && positive(freeRadiusP6In)
+                && Math.min(freeRadiusP1In, freeRadiusP6In) > pivotRadiusIn + connectionIn;
+    }
     // Legacy mission simulation only. Physical PathTest has its own local course selector.
     Mission.Stage testPath = P1;
 
@@ -96,9 +103,9 @@ final class Calibration {
             boolean shooterApproved,
             boolean liftApproved,
             boolean intakeEnabled) {
-        // Hard hardware veto until the FLOWER sweep and all swept envelopes are redesigned.
-        // permitted() still supports the original dry mission regression scenarios.
+        // Drive rehearsal cannot authorize competition or mechanism hardware.
         if (mode == Mission.Mode.COMPETITION || mode == Mission.Mode.FLOWER) return false;
+        if (mode == Mission.Mode.REHEARSAL) return rehearsalApproved && permitted(mode);
         return permitted(mode)
                 && (mode == Mission.Mode.PATH || intakeEnabled)
                 && (mode != Mission.Mode.COMPETITION && mode != Mission.Mode.PRELOAD
@@ -117,7 +124,9 @@ final class Calibration {
                 || headingTolerance >= Math.PI / 2
                 || !positive(pathPower)
                 || pathPower > 1) return false;
-        if (mode == Mission.Mode.COMPETITION || mode == Mission.Mode.PRELOAD) {
+        boolean full = mode == Mission.Mode.COMPETITION || mode == Mission.Mode.REHEARSAL;
+        if (full && !routeAccepted()) return false;
+        if (full || mode == Mission.Mode.PRELOAD) {
             if (!aimVerified
                     || !Double.isFinite(aimOffsetRad)
                     || !positive(minRangeMeters)
@@ -136,14 +145,15 @@ final class Calibration {
                         || testPath == null
                         || testPath.owner != Mission.Owner.PATH_FOLLOWER
                         || directP6 && testPath == P5)) return false;
-        if (mode == Mission.Mode.COMPETITION
+        if (full
                 && (!pathReady()
-                        || !redCompetitionApproved
+                        || mode == Mission.Mode.COMPETITION && !redCompetitionApproved
                         || !pathTestApproved
                         || !parkingVerified
+                        || rearTurnMs <= 0 || rearTurnMs > ORIENT_SECOND.limit
                         || parkMs <= 0
                         || parkMs >= PARK.limit
-                        || remainingCycleMs <= parkMs + deployMs + retractMs + shotWindowMs()
+                        || remainingCycleMs <= parkMs + rearTurnMs + deployMs + retractMs + shotWindowMs()
                         || remainingCycleMs >= deadline - shotWindowMs()
                         || (directP6 && !directVerified))) return false;
         if (mode != Mission.Mode.PATH
@@ -155,23 +165,17 @@ final class Calibration {
                         || deployMs >= DEPLOY.limit
                         || retractMs <= 0
                         || retractMs >= RETRACT.limit
-                        || cycles < 0
-                        || cycles > 2
                         || !positive(approach)
                         || approach > .25)) return false;
         if (mode == Mission.Mode.PATH) return pathReady();
         if (!odometryReady() || !encodersVerified) return false;
-        if (mode == Mission.Mode.COMPETITION
+        if (full
                 && (!positive(connectionIn)
                         || !positive(connectionRad)
                         || connectionRad >= Math.PI / 2)) return false;
         return positive(clearanceIn)
                 && clearanceIn <= Route.RED[2].getX() - Route.RED[3].getX()
-                && positionTolerance < clearanceIn
-                && (cycles == 0
-                        || positive(amplitudeIn)
-                                && amplitudeIn + positionTolerance <= .02 / Route.IN
-                                && amplitudeIn > positionTolerance);
+                && positionTolerance < clearanceIn;
     }
 
     long shotWindowMs() {

@@ -26,12 +26,15 @@ public class MissionTest {
         c.connectionIn = 2;
         c.connectionRad = .2;
         c.clearanceIn = 5;
-        c.amplitudeIn = .4;
+        c.continuityVerified = c.sweptEnvelopesVerified = c.localizationVerified = true;
+        c.pivotRadiusIn = 10;
+        c.freeRadiusP1In = c.freeRadiusP6In = 15;
         c.deployMs = 300;
         c.retractMs = 400;
         c.pulseMs = 50;
         c.gapMs = 150;
         c.parkMs = 3000;
+        c.rearTurnMs = 3500;
         c.remainingCycleMs = 15000;
         return c;
     }
@@ -117,6 +120,7 @@ public class MissionTest {
         rig.lift.startDirect(false, false);
         m.start();
         advance(100);
+        advance(105);
         burst(110);
         advance(800);
         assertEquals(FACE, m.stage);
@@ -127,7 +131,7 @@ public class MissionTest {
         rig.assertOutputs(1, 0);
         long t = 900 + c.deployMs;
         for (Mission.Stage step :
-                new Mission.Stage[] {APPROACH, LEFT, RIGHT, CENTER, LEFT, RIGHT, CENTER, RETREAT}) {
+                new Mission.Stage[] {APPROACH, RETREAT}) {
             advance(t);
             assertEquals(step, m.stage);
             assertFalse(AutoBase.commandLift(m.stage, rig.lift));
@@ -154,6 +158,7 @@ public class MissionTest {
         m.start();
         assertEquals(P1, m.stage);
         advance(100);
+        advance(105);
         burst(110);
         assertEquals(P2, m.stage);
         advance(800);
@@ -168,14 +173,14 @@ public class MissionTest {
         assertEquals(APPROACH, m.stage);
         assertTrue(m.intake());
         for (int t = 1300; t <= 1800; t += 100) {
-            advance(t);
+            m.tick(t, false, false, false, "");
             assertTrue(m.intake());
             assertFalse(m.feed);
             assertEquals(Mission.Owner.LOCAL_MANEUVER, m.stage.owner);
         }
         advance(1900);
         assertEquals(RETREAT, m.stage);
-        assertEquals(2, m.cycles);
+        assertTrue(m.intake());
         m.tick(2000, false, false, false, "");
         assertEquals(RETREAT, m.stage);
         advance(2100);
@@ -187,6 +192,8 @@ public class MissionTest {
         assertEquals(P4, m.stage);
         advance(9000);
         advance(13000);
+        advance(15000);
+        assertEquals(ORIENT_SECOND, m.stage);
         advance(17500);
         assertEquals(SECOND, m.stage);
         burst(17600);
@@ -202,20 +209,18 @@ public class MissionTest {
         c.remainingCycleMs = 16000;
         m.start();
         advance(4000);
+        advance(4050);
         burst(4100);
         advance(9000);
         advance(10000);
         advance(10300);
-        c.cycles = 0;
         advance(11000);
         advance(12000);
         advance(12400);
         advance(18400);
         advance(21000);
         advance(24000);
-        assertEquals(SECOND, m.stage);
-        advance(24100);
-        advance(24200);
+
         assertEquals(PARK, m.stage);
         assertFalse(m.feed);
     }
@@ -225,6 +230,7 @@ public class MissionTest {
         c.remainingCycleMs = 28000;
         m.start();
         advance(1000);
+        advance(1050);
         burst(1100);
         assertEquals(DONE, m.stage);
     }
@@ -284,9 +290,9 @@ public class MissionTest {
         c.pathTestApproved = false;
         assertFalse(c.permitted(COMPETITION));
         c.pathTestApproved = true;
-        c.amplitudeIn = .75;
+        c.exitVerified = false;
         assertFalse(c.permitted(FLOWER));
-        c.cycles = 0;
+        c.exitVerified = true;
         c.clearanceIn = 6;
         assertFalse(c.permitted(FLOWER));
         c.clearanceIn = 5;
@@ -303,14 +309,13 @@ public class MissionTest {
     }
 
     @Test
-    public void collectionDeadlineInterruptsSweepAndForcesReverseFirst() {
+    public void straightCollectionReversesImmediatelyAndEnforcesTimeout() {
         Mission f = new Mission(c, FLOWER);
         f.start();
         f.tick(100, true, false, false, "");
         f.tick(400, false, false, false, "");
         f.tick(2300, true, false, false, "");
-        assertEquals(LEFT, f.stage);
-        f.tick(3400, false, false, false, "");
+
         assertEquals(RETREAT, f.stage);
         assertTrue(f.intake());
         f.tick(6400, true, false, false, "");
@@ -321,10 +326,10 @@ public class MissionTest {
 
     @Test
     public void optimizedRouteRequiresSeparateApprovalAndStillParks() {
-        c.cycles = 0;
         c.directP6 = c.directVerified = true;
         m.start();
         advance(100);
+        advance(150);
         burst(200);
         advance(1000);
         advance(1100);
@@ -336,7 +341,8 @@ public class MissionTest {
         advance(3000);
         assertEquals(P6, m.stage);
         advance(4000);
-        m.tick(10000, false, false, true, "");
+        advance(4100);
+        m.tick(10100, false, false, true, "");
         assertEquals(PARK, m.stage);
         assertFalse(m.feed);
         assertFalse(m.intake());

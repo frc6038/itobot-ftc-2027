@@ -118,7 +118,7 @@ public class NavigationTest {
 
     @Test
     public void releaseCannotBeBypassedAndVisionMotionSurvivesPathEntry() {
-        Navigation n = new Navigation(c, Mission.Mode.COMPETITION);
+        Navigation n = new Navigation(c, Mission.Mode.PATH);
         n.sample(0, 0, new int[4]);
         n.enter(P1);
         n.sample(10000000, 0, new int[3]);
@@ -178,20 +178,17 @@ public class NavigationTest {
     }
 
     @Test
-    public void allSweepCommandsRejected() {
-        for (Mission.Stage stage : new Mission.Stage[] {LEFT, RIGHT, CENTER}) {
-            Navigation n = new Navigation(c, Mission.Mode.FLOWER);
-            n.sample(1, 0, new int[3]);
-            n.enter(stage);
-            assertFalse(n.compute(stage, 100, 0, false));
-            assertTrue(n.fault.contains("prohibited"));
-            assertEquals(0, n.output.frontLeft, 0);
-        }
+    public void scoringCannotBeEnteredWithoutRearPose() {
+        Navigation n = new Navigation(c, Mission.Mode.COMPETITION);
+        n.sample(1, 0, new int[3]);
+        n.enter(FIRST);
+        assertTrue(n.fault.contains("Rear shooting"));
+        assertSame(org.firstinspires.ftc.teamcode.drive.WheelSpeeds.STOP, n.output);
     }
 
     @Test
     public void sustainedReverseFeedbackAndStopRevokeWheelOwnership() {
-        Navigation n = new Navigation(c, Mission.Mode.COMPETITION);
+        Navigation n = new Navigation(c, Mission.Mode.PATH);
         n.sample(0, 0, new int[4]);
         n.enter(FIRST);
         n.compute(FIRST, 0, .2, false);

@@ -39,6 +39,7 @@ final class VisionCross {
     private double candidateBearing, previousMagnitude;
     private long candidateFrame;
     private long settledAt;
+    private double aimOffset;
     MotionPrimitive.Turn rotation;
     private TargetObservation anchor = TargetObservation.NONE;
     private int frames;
@@ -127,7 +128,6 @@ final class VisionCross {
         if (route.active && now - start >= 29_000_000_000L) return abort("Cross timeout");
         if (ticks == null || ticks.length != 3 || !Double.isFinite(heading))
             return abort("Invalid drive sensors");
-        corrected = project(raw);
         if (!route.done) {
             output = route.step(now, ticks, heading, clear, held, false);
             if (route.active && state == State.READY) {
@@ -142,13 +142,31 @@ final class VisionCross {
                 reason = "Settled " + route.dry.segment;
                 return output = WheelSpeeds.STOP;
             }
-            state = State.ACQUIRE_APRILTAG;
-            last = stillSince = acquiredAfter = now;
-            stillYaw = yaw = heading;
-            System.arraycopy(ticks, 0, prior, 0, ticks.length);
+            beginAlignment(now, ticks, heading, 0);
             return output = WheelSpeeds.STOP;
         }
+        return fineAlignment(now, ticks, heading, raw);
+    }
 
+    // Mission and staged dry runs use the same guards, fresh-frame window and turn controller.
+    void beginAlignment(long now, int[] ticks, double heading, double offset) {
+        if (done()) return;
+        if (ticks == null || ticks.length != 3 || !Double.isFinite(heading + offset)) {
+            abort("Invalid alignment origin");
+            return;
+        }
+        state = State.ACQUIRE_APRILTAG;
+        aimOffset = offset;
+        last = stillSince = acquiredAfter = now;
+        stillYaw = yaw = heading;
+        System.arraycopy(ticks, 0, prior, 0, 3);
+    }
+
+    WheelSpeeds fineAlignment(long now, int[] ticks, double heading, TargetObservation raw) {
+        if (done()) return WheelSpeeds.STOP;
+        if (ticks == null || ticks.length != 3 || !Double.isFinite(heading))
+            return abort("Invalid alignment sensors");
+        corrected = project(raw);
         double dt = (now - last) * 1e-9;
         double dh = AngleMath.normalizeRadians(heading - yaw);
         last = now;
@@ -208,7 +226,8 @@ final class VisionCross {
             return WheelSpeeds.STOP;
         }
 
-        double bearing = corrected.bearingRadians;
+        double bearing = corrected.bearingRadians - aimOffset;
+        if (Math.abs(bearing) > Math.toRadians(30)) return abort("Aim outside capture limits");
         double rangeError = desiredRange == 0 ? 0 : corrected.rangeMeters - desiredRange;
         if (Math.abs(rangeError) > .4) return abort("Outside range approach limit");
         if (lastFrame <= settledAt) return output = WheelSpeeds.STOP;
@@ -254,7 +273,7 @@ final class VisionCross {
             frames = 0;
         } else if (fresh) {
             if (frames == 0 || Math.abs(anchor.rangeMeters - corrected.rangeMeters) > .03
-                    || Math.abs(anchor.bearingRadians - bearing) > Math.toRadians(1)
+                    || Math.abs(anchor.bearingRadians - corrected.bearingRadians) > Math.toRadians(1)
                     || Math.abs(AngleMath.normalizeRadians(anchor.yawRadians - corrected.yawRadians))
                             > Math.toRadians(2)) {
                 frames = 0;

@@ -48,7 +48,7 @@ public class VisionCrossTest extends OpMode {
     private String cameraError;
     private final FrameMonitor monitor = new FrameMonitor();
 
-    private static final class FrameMonitor implements VisionProcessor {
+    static final class FrameMonitor implements VisionProcessor {
         volatile long lastCapture;
         public void init(int width, int height, CameraCalibration calibration) {}
         public Object processFrame(Mat frame, long captureTimeNanos) {

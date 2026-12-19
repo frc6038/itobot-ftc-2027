@@ -69,8 +69,9 @@ public class CompetitionDryRunTest {
             assertEquals(segment == P4_P5, run.sawP4 && run.sawP5);
             if (segment != MEASURE) {
                 assertTrue(run.dry.error <= 40 * run.dry.scale);
-                assertTrue(Math.abs(Math.sin(run.dry.heading - Route.RED[segment.last].getHeading()))
-                        <= Math.sin(Math.toRadians(3)));
+                double goal = segment.align ? Route.shootingHeading(segment.last)
+                        : Route.RED[segment.last].getHeading();
+                assertTrue(Math.cos(run.dry.heading - goal) >= Math.cos(Math.toRadians(3)));
             }
         }
     }
@@ -101,7 +102,8 @@ public class CompetitionDryRunTest {
         assertEquals(Route.RED[2].getX(), P4_P5.origin().getX(), 0);
         assertEquals(Math.PI, P4_P5.origin().getHeading(), 1e-9);
         assertSame(Route.RED[5], P6.origin());
-        assertSame(Route.RED[6], PARK.origin());
+        assertEquals(0, Route.RED[6].distanceFrom(PARK.origin()), 0);
+        assertEquals(Route.shootingHeading(6), PARK.origin().getHeading(), 1e-8);
         assertTrue(Route.path(4, P4_P5.origin()).getPoint(.5).getX() > 24);
     }
 

@@ -43,7 +43,8 @@ public final class CompetitionPathDryRun extends VisionCrossTest {
                 if (change != 0) fullIndex = 0;
                 mm = Math.max(0, Math.min(999, mm + change * increment));
                 configure();
-            } else if (gamepad1.y && !cross.done()) approved = true;
+            } else if (gamepad1.y && !cross.done())
+                approved = segment().first == 0 || gamepad1.right_trigger > .8;
         }
         pressed = input;
         Pose p = segment().origin();
@@ -53,7 +54,9 @@ public final class CompetitionPathDryRun extends VisionCrossTest {
         telemetry.addData("Travel mm / measured ticks", "%d / %.2f", mm, measuredTicks);
         telemetry.addData("X target", cross.id);
         telemetry.addLine("Left/right route. Up/down mm (LB 100, RB 10). B reset FULL.");
-        telemetry.addLine("No ToF. Check placement + swept area. Y approve. START release then hold LB+RB+A.");
+        telemetry.addLine("No ToF. Y measure. RT+Y confirm placement + clear full pivot circles.");
+        if (segment().align) telemetry.addData("Rear shot heading deg", "%.4f",
+                Math.toDegrees(Route.shootingHeading(segment().last)));
         telemetry.addData("Gate", cross.done() ? cross.reason : approved ? "Approved" : "Await Y");
         preview();
     }

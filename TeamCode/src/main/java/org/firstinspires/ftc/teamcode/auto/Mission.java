@@ -7,12 +7,12 @@ import static org.firstinspires.ftc.teamcode.auto.Mission.Stage.*;
 final class Mission {
     // G407 limits CONTROL, not just storage. A pulse is never evidence that a ball left.
     static final int MAX_POLLEN = 4;
-    static final long COLLECTION_MS = 3000;
 
     enum Mode {
         PRELOAD,
         PATH,
         FLOWER,
+        REHEARSAL,
         COMPETITION
     }
 
@@ -25,19 +25,18 @@ final class Mission {
 
     enum Stage {
         P1(PATH_FOLLOWER, 5000, 1),
+        ORIENT_FIRST(LOCAL_MANEUVER, 8500, 0),
         FIRST(VISION_ALIGNMENT, 6000, 0),
         P2(PATH_FOLLOWER, 5500, 2),
         FACE(LOCAL_MANEUVER, 2500, 0),
         DEPLOY(IDLE, 3000, 0),
         APPROACH(LOCAL_MANEUVER, 3000, 3),
-        LEFT(LOCAL_MANEUVER, 1200, 0),
-        RIGHT(LOCAL_MANEUVER, 1200, 0),
-        CENTER(LOCAL_MANEUVER, 1200, 0),
         RETREAT(LOCAL_MANEUVER, 3000, 0),
         RETRACT(IDLE, 3000, 0),
         P4(PATH_FOLLOWER, 7000, 4),
         P5(PATH_FOLLOWER, 4500, 5),
         P6(PATH_FOLLOWER, 5000, 6),
+        ORIENT_SECOND(LOCAL_MANEUVER, 8500, 0),
         SECOND(VISION_ALIGNMENT, 6000, 0),
         PARK(PATH_FOLLOWER, 5000, 7),
         DONE(IDLE, 0, 0);
@@ -56,9 +55,9 @@ final class Mission {
     final Mode mode;
     Stage stage = DONE;
     String reason = "";
-    long entered, elapsed, collectionStart;
+    long entered, elapsed;
     private long previous, pulseStart, nextPulse;
-    int cycles, attempts, interrupted;
+    int attempts, interrupted;
     boolean feed, entry;
     boolean inventoryUnknown;
 
@@ -88,7 +87,6 @@ final class Mission {
             attempts = 0;
             nextPulse = elapsed;
         }
-        if (stage == APPROACH) collectionStart = elapsed;
     }
 
     void abort(String why) {
@@ -113,12 +111,19 @@ final class Mission {
             } else if (!valid) interruptFeed(elapsed);
             if (feed) return;
         }
-        if (attempts == MAX_POLLEN) {
+        if (mode == Mode.REHEARSAL) {
+            // Reserve the real feed/settling budget without requesting any mechanism.
+            if (!valid) nextPulse = elapsed;
+            if (!valid || elapsed - nextPulse < config.shotWindowMs()) return;
+        }
+        if (attempts == MAX_POLLEN || mode == Mode.REHEARSAL) {
             if (stage == SECOND) enter(PARK);
             else if (mode == Mode.PRELOAD) enter(DONE);
             else if (!config.capacityLimited || remaining() < config.remainingCycleMs)
                 abort("Cycle skipped: capacity or time");
             else enter(P2);
+        } else if (stage == SECOND && remaining() <= config.parkMs + config.pulseMs) {
+            enter(PARK);
         } else if (valid && elapsed >= nextPulse) {
             attempts++;
             inventoryUnknown = true;
@@ -128,12 +133,7 @@ final class Mission {
     }
 
     boolean intake() {
-        return feed
-                || stage == APPROACH
-                || stage == LEFT
-                || stage == RIGHT
-                || stage == CENTER
-                || stage == RETREAT;
+        return mode != Mode.REHEARSAL && (feed || stage == APPROACH || stage == RETREAT);
     }
 
     long age() {
@@ -166,23 +166,23 @@ final class Mission {
             else abort("Timeout " + stage);
             return;
         }
-        if ((stage == LEFT || stage == RIGHT || stage == CENTER)
-                && (ms - collectionStart >= COLLECTION_MS
-                        || remaining() <= config.parkMs + RETREAT.limit + config.retractMs)) {
-            enter(RETREAT);
-            return;
-        }
         if (mode == Mode.PATH && arrived) {
             enter(DONE);
             return;
         }
         switch (stage) {
             case P1:
+                if (arrived) enter(ORIENT_FIRST);
+                break;
+            case ORIENT_FIRST:
                 if (arrived) enter(FIRST);
+                break;
+            case ORIENT_SECOND:
+                if (arrived) enter(remaining() <= config.parkMs ? PARK : SECOND);
                 break;
             case FIRST:
             case SECOND:
-                shoot(aligned && ready);
+                shoot(aligned && (mode == Mode.REHEARSAL || ready));
                 break;
             case P2:
                 if (arrived) enter(FACE);
@@ -194,24 +194,8 @@ final class Mission {
                 if (age() >= config.deployMs) enter(APPROACH);
                 break;
             case APPROACH:
-                if (arrived)
-                    enter(
-                            config.cycles == 0
-                                            || remaining()
-                                                    <= config.parkMs
-                                                            + RETREAT.limit
-                                                            + config.retractMs
-                                    ? RETREAT
-                                    : LEFT);
-                break;
-            case LEFT:
-                if (arrived) enter(RIGHT);
-                break;
-            case RIGHT:
-                if (arrived) enter(CENTER);
-                break;
-            case CENTER:
-                if (arrived) enter(++cycles >= config.cycles ? RETREAT : LEFT);
+                // A single straight pass collects on the way in and backs out on the same line.
+                if (arrived) enter(RETREAT);
                 break;
             case RETREAT:
                 if (arrived) {
@@ -228,7 +212,8 @@ final class Mission {
                 if (arrived) enter(P6);
                 break;
             case P6:
-                if (arrived) enter(remaining() <= config.parkMs ? PARK : SECOND);
+                if (arrived) enter(remaining() <= config.parkMs + config.rearTurnMs
+                        + config.shotWindowMs() + 2 * ShotLock.SETTLE_MS ? PARK : ORIENT_SECOND);
                 break;
             case PARK:
                 if (arrived) enter(DONE);

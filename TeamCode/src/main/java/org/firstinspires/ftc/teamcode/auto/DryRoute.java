@@ -18,7 +18,10 @@ final class DryRoute {
             this.align = align;
         }
 
-        Pose origin() { return first == 0 ? Route.RED[0] : Route.startFor(first, false); }
+        Pose origin() {
+            if (this == PARK) return Route.RED[6].withHeading(Route.shootingHeading(6));
+            return first == 0 ? Route.RED[0] : Route.startFor(first, false);
+        }
     }
 
     final Segment segment;
@@ -109,7 +112,8 @@ final class DryRoute {
             fault = "Endpoint displacement outside tolerance";
             return null;
         }
-        double residual = normalizeRadians(Route.RED[path].getHeading() - heading);
+        double goal = segment.align ? Route.shootingHeading(path) : Route.RED[path].getHeading();
+        double residual = normalizeRadians(goal - heading);
         if (Math.abs(residual) > Math.toRadians(3)) {
             if (!finalPivot) {
                 finalPivot = true;

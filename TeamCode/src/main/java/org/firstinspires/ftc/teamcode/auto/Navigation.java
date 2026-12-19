@@ -9,12 +9,22 @@ import com.pedropathing.geometry.Pose;
 
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.drive.*;
+import org.firstinspires.ftc.teamcode.vision.*;
 
 /** Computes one candidate output. Hardware commits only after mission and deadline checks. */
 final class Navigation {
     final Calibration c;
     final EncoderPose odom;
     private PathTracker tracker;
+    private final boolean full;
+    private int[] counts;
+    private MotionPrimitive.Turn pivot;
+    private int pivotSign;
+    private double pivotHeading;
+    private Pose pivotOrigin, pivotCenter;
+    private VisionCross alignment;
+    private boolean rearDeparture;
+    TargetObservation corrected = TargetObservation.NONE;
     private boolean sampled;
     private Mission.Stage active = DONE;
     private long last, since = -1;
@@ -26,6 +36,7 @@ final class Navigation {
 
     Navigation(Calibration c, Mission.Mode mode) {
         this.c = c;
+        full = mode == Mission.Mode.COMPETITION || mode == Mission.Mode.REHEARSAL;
         boolean flower = mode == Mission.Mode.FLOWER;
         Pose origin =
                 flower
@@ -68,6 +79,7 @@ final class Navigation {
             heading = normalizeRadians(entryHeading + yaw - initialYaw);
             previousYaw = yaw;
         }
+        counts = ticks;
         sampled = true;
         last = ns;
     }
@@ -87,6 +99,8 @@ final class Navigation {
         active = DONE;
         output = WheelSpeeds.STOP;
         tracker = null;
+        pivot = null;
+        alignment = null;
     }
 
     void enter(Mission.Stage s) {
@@ -94,18 +108,69 @@ final class Navigation {
         active = s;
         since = -1;
         progress = 0;
-        if (s == LEFT || s == RIGHT || s == CENTER) {
-            fault = "FLOWER lateral sweep prohibited";
+        if (!fault.isEmpty()) return;
+        if (s == DEPLOY || s == RETRACT) {
+            // Validate before AutoBase commits the servo command, and again during travel.
+            if (!safeForLift(s)) fault = "Unsafe lift transition";
             return;
         }
-        if (s.owner != PATH_FOLLOWER || !fault.isEmpty()) return;
-        if (!sampled
-                || actual == null
-                || !c.pathReady()
-                || !connected(c, actual, startFor(s.path, c.directP6))) {
+        if (s == ORIENT_FIRST || s == ORIENT_SECOND) {
+            int i = s == ORIENT_FIRST ? 1 : 6;
+            if (!full || !c.routeAccepted() || actual == null || !connected(c, actual, RED[i])) {
+                fault = "Unverified scoring pivot";
+                return;
+            }
+            startPivot(shootingHeading(i), RED[i]);
+            return;
+        }
+        if (full && s.owner == VISION_ALIGNMENT) {
+            int i = s == FIRST ? 1 : 6;
+            if (!rearDeparture || actual == null || actual.distanceFrom(RED[i]) > c.connectionIn
+                    || Math.abs(normalizeRadians(shootingHeading(i) - heading)) > Math.toRadians(3)) {
+                fault = "Rear shooting pose not reached";
+                return;
+            }
+            alignment = new VisionCross(0, VisionCross.Frame.CAMERA, VisionMount.UNKNOWN, VisionMount.UNKNOWN, 0);
+            alignment.beginAlignment(last, counts, heading, c.aimOffsetRad);
+            return;
+        }
+        if (s.owner != PATH_FOLLOWER) return;
+        if (!sampled || actual == null || !c.pathReady() || full && !c.routeAccepted()) {
+            fault = "Unverified path or localization";
+            return;
+        }
+        Pose expected = startFor(s.path, c.directP6);
+        if (full && rearDeparture && (s == P2 || s == PARK)) {
+            if (actual.distanceFrom(expected) > c.connectionIn
+                    || Math.abs(normalizeRadians(heading - shootingHeading(s == P2 ? 1 : 6)))
+                            > Math.toRadians(38)) {
+                fault = "Unsafe rear departure";
+                return;
+            }
+            // Only departure from rear scoring changes the existing path-entry convention.
+            rearDeparture = false;
+            Pose tangent = s == P2 ? C2 : RED[7];
+            startPivot(Math.atan2(tangent.getY() - actual.getY(), tangent.getX() - actual.getX()), expected);
+            if (pivot != null) return;
+        } else if (!connected(c, actual, expected)) {
             fault = "Unsafe connection to " + s;
             return;
         }
+        follow(s);
+    }
+
+    private void startPivot(double goal, Pose center) {
+        pivotCenter = center;
+        double delta = normalizeRadians(goal - heading);
+        if (Math.abs(delta) <= Math.toRadians(3)) return;
+        pivotHeading = goal;
+        pivotOrigin = actual;
+        pivotSign = delta > 0 ? 1 : -1;
+        pivot = new MotionPrimitive.Turn(Math.abs(delta));
+        pivot.step(last, counts, heading, 0);
+    }
+
+    private void follow(Mission.Stage s) {
         tracker =
                 new PathTracker(
                         c,
@@ -114,6 +179,39 @@ final class Navigation {
                         RED[s.path].getHeading(),
                         odom.getPose(),
                         last);
+    }
+
+    boolean aim(TargetObservation raw, ShotLock lock, long now) {
+        output = WheelSpeeds.STOP;
+        if (!fault.isEmpty()) return false;
+        if (alignment == null || active.owner != VISION_ALIGNMENT) {
+            fault = "Missing vision owner";
+            return false;
+        }
+        if (actual.distanceFrom(RED[active == FIRST ? 1 : 6]) > c.connectionIn) {
+            fault = "Scoring displacement";
+            return false;
+        }
+        if (!alignment.done()) {
+            output = alignment.fineAlignment(last, counts, heading, raw);
+            corrected = alignment.corrected;
+            if (alignment.state == VisionCross.State.ABORT) fault = alignment.reason;
+            if (alignment.state != VisionCross.State.COMPLETE) return false;
+        } else corrected = alignment.project(raw);
+        if (!"RED SCORING".equals(corrected.identity) || !corrected.isFresh(now, RobotConfig.Vision.MAX_TARGET_AGE_NANOS)
+                || Math.abs(corrected.bearingRadians) > Math.toRadians(30)
+                || Math.abs(corrected.bearingRadians - c.aimOffsetRad) > RobotConfig.Vision.AIM_TOLERANCE_RADIANS
+                || !still()) {
+            fault = "Lost settled scoring lock";
+            return false;
+        }
+        return lock.update(corrected, now, true);
+    }
+
+    String controller() {
+        if (pivot != null) return "IMU pivot " + pivot.state;
+        if (alignment != null) return "AprilTag " + alignment.state;
+        return active.owner.name();
     }
 
     private double correction(double error) {
@@ -130,11 +228,17 @@ final class Navigation {
         return since >= 0 && ms - since >= 150;
     }
 
+    private boolean safeForLift(Mission.Stage s) {
+        return actual != null && still()
+                && Math.abs(normalizeRadians(Math.PI - heading)) <= c.headingTolerance
+                && (s == DEPLOY ? actual.distanceFrom(RED[2]) <= c.positionTolerance : clearToRetract());
+    }
+
     private boolean clearToRetract() {
         return actual.getX() >= RED[3].getX() + c.clearanceIn
                 && Math.abs(RED[2].getX() - actual.getX()) <= c.positionTolerance
                 && Math.abs(RED[3].getY() - actual.getY())
-                        <= c.positionTolerance + (c.cycles > 0 ? c.amplitudeIn : 0);
+                        <= c.positionTolerance;
     }
 
     boolean compute(Mission.Stage s, long age, double turn, boolean stationary) {
@@ -144,18 +248,34 @@ final class Navigation {
             fault = "Invalid drive owner or time";
             return false;
         }
+        if (pivot != null) {
+            if (actual.distanceFrom(pivotOrigin) > Math.min(c.connectionIn, 40 * c.forwardMetersPerTick / IN)
+                    || actual.distanceFrom(pivotCenter) > c.connectionIn) {
+                fault = "Pivot drift: inspect FL/RL";
+                return false;
+            }
+            output = pivot.step(last, counts, heading, pivot.ready ? pivotSign : 0);
+            if (!pivot.done) return false;
+            if (!pivot.settled || Math.abs(normalizeRadians(pivotHeading - heading)) > Math.toRadians(3)) {
+                fault = "Pivot: " + pivot.state;
+                return false;
+            }
+            pivot = null;
+            if (s.owner == PATH_FOLLOWER) {
+                follow(s);
+                return false;
+            }
+            rearDeparture = true;
+            return true;
+        }
         if (s.owner == VISION_ALIGNMENT) {
-            if (!stationary) output = AutoDrive.mix(0, turn);
+            if (full) fault = "Use guarded scoring alignment";
+            else if (!stationary) output = AutoDrive.mix(0, turn);
             return false;
         }
         if (s.owner == IDLE) {
             if (s == DEPLOY || s == RETRACT) {
-                if (!still()
-                        || Math.abs(normalizeRadians(Math.PI - heading)) > c.headingTolerance
-                        || actual != null
-                                && (s == DEPLOY
-                                        ? actual.distanceFrom(RED[2]) > c.positionTolerance
-                                        : !clearToRetract())) fault = "Movement during lift";
+                if (!safeForLift(s)) fault = "Movement during lift";
             }
             return false;
         }

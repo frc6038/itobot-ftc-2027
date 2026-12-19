@@ -24,6 +24,13 @@ final class Route {
     };
     static final Pose C2 = new Pose(37.5709, 22.8446), C4 = new Pose(25.1434, 75.9254);
 
+    // The original RED headings point down the launch ray. Only the scoring chassis faces away.
+    static double shootingHeading(int waypoint) {
+        if (waypoint != 1 && waypoint != 6) throw new IllegalArgumentException("Not a scoring pose");
+        return org.firstinspires.ftc.teamcode.math.AngleMath.normalizeRadians(
+                RED[waypoint].getHeading() + Math.PI);
+    }
+
     static Pose2d meters(Pose p) {
         return new Pose2d(p.getX() * IN, p.getY() * IN, p.getHeading());
     }
