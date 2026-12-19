@@ -4,6 +4,7 @@ import com.qualcomm.robotcore.eventloop.opmode.*;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.RobotLog;
 
+import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.control.RevImuHeadingSource;
 import org.firstinspires.ftc.teamcode.drive.*;
 import org.firstinspires.ftc.teamcode.localization.Pose2d;
@@ -22,11 +23,10 @@ public final class OdometryCalibration extends OpMode {
     private WheelSpeeds output = WheelSpeeds.STOP;
     private long start, last, lastLog, lastDisplay, lastMotion;
     private double yaw, turn, voltage = Double.NaN;
-    private int[] origin, prior, check;
+    private int[] origin, prior;
     private DriveSnapshot snapshot;
-    private final long[] checkTime = new long[LAYOUT.count];
     private final double[] tps = new double[LAYOUT.count];
-    private final Trials trials = new Trials();
+    private final Controls controls = new Controls();
     private boolean initialized;
     private int currentMotor;
     private final boolean[] unsupported = new boolean[4];
@@ -47,7 +47,7 @@ public final class OdometryCalibration extends OpMode {
         imu = new RevImuHeadingSource(hardwareMap);
         if (c.odometryReady()) pose = new EncoderPose(new Pose2d(0, 0, Math.PI / 2), c);
         telemetry.addLine(
-                "Clear area. D-pad up/down at rest. Hold LB+RB. Left Y drive, right X turn. B stops.");
+                "Clear area. D-pad up/down at rest. Center sticks. Left Y drive, right X turn. B stops.");
     }
 
     public void start() {
@@ -57,7 +57,10 @@ public final class OdometryCalibration extends OpMode {
     }
 
     public void loop() {
-        if (done) return;
+        if (done) {
+            telemetry.addData("Stopped", fault);
+            return;
+        }
         try {
             step();
         } catch (RuntimeException e) {
@@ -70,61 +73,51 @@ public final class OdometryCalibration extends OpMode {
 
     private void step() {
         long now = System.nanoTime();
-        double forward = Trials.axis(-gamepad1.left_stick_y);
-        double rotation = Trials.axis(gamepad1.right_stick_x);
+        double forward = Controls.axis(-gamepad1.left_stick_y);
+        double rotation = Controls.axis(gamepad1.right_stick_x);
         boolean neutral = forward == 0 && rotation == 0;
-        boolean held = gamepad1.left_bumper && gamepad1.right_bumper && !gamepad1.b;
-        boolean released = !gamepad1.left_bumper && !gamepad1.right_bumper && !gamepad1.b;
-        if (trials.running && (!held || neutral || trials.expired(now) || now - start >= SESSION))
-            drive.stop();
+        boolean brake = gamepad1.b;
+        if (brake || neutral && output != WheelSpeeds.STOP) drive.stop();
+        String previousInhibit = controls.inhibit;
+        String previousWarning = controls.warning;
         double h = imu.checkedHeadingRadians(now);
         int[] ticks = snapshot.read(drive);
         long ns = System.nanoTime();
         if (origin == null) {
             origin = ticks.clone();
             prior = ticks.clone();
-            check = ticks.clone();
             yaw = h;
             last = ns;
         }
         for (int i = 0; i < ticks.length; i++) {
             tps[i] = drive.velocity(i);
             if (!Double.isFinite(tps[i])) fault = "Invalid encoder velocity " + i;
-            if (ticks[i] != prior[i] || tps[i] != 0 || trials.running) lastMotion = ns;
+            if (ticks[i] != prior[i] || tps[i] != 0 || output != WheelSpeeds.STOP) lastMotion = ns;
         }
         long dt = ns - last;
         double dh = AngleMath.normalizeRadians(h - yaw);
-        if (!Double.isFinite(h)
-                || Math.abs(dh) > Math.PI / 2
-                || initialized && dt <= 0
-                || dt > 500000000L) fault = "Invalid IMU or loop gap";
+        if (!Double.isFinite(h)) fault = "Invalid or stale IMU heading";
+        else if (Math.abs(dh) > Math.PI / 2) fault = "IMU discontinuity";
+        else if (initialized && dt <= 0 || dt > 500000000L) fault = "Invalid loop interval";
         initialized = true;
         turn += dh;
         loops++;
         peakNs = Math.max(peakNs, dt);
-        if (pose != null) {
-            pose.sample(ns, ticks, h, output);
-            if (!pose.valid) fault = pose.fault;
-        }
-        if (ns - start >= SESSION && fault.isEmpty()) fault = "Session limit";
         int select = (gamepad1.dpad_up ? 1 : 0) - (gamepad1.dpad_down ? 1 : 0);
-        // A release or stop during sensor reads must veto this loop's command.
-        held &= gamepad1.left_bumper && gamepad1.right_bumper && !gamepad1.b;
-        released &= !gamepad1.left_bumper && !gamepad1.right_bumper && !gamepad1.b;
-        if (gamepad1.b) {
-            held = released = trials.ready = false;
-        }
-        WheelSpeeds next = trials.update(ns, forward, rotation, held, released,
+        WheelSpeeds next = controls.update(forward, rotation, brake || gamepad1.b,
                 ns - lastMotion >= 200_000_000L, select);
-        for (int i = 0; i < ticks.length && fault.isEmpty(); i++) {
-            double oldPower = i == 1 ? output.frontRight : output.frontLeft;
-            double power = i == 1 ? next.frontRight : next.frontLeft;
-            boolean due = ns - checkTime[i] >= 400_000_000L;
-            if (due && oldPower != 0)
-                fault = rawFault(check[i], ticks[i], i, oldPower);
-            if (due || Math.signum(power) != Math.signum(oldPower)) {
-                checkTime[i] = ns;
-                check[i] = ticks[i];
+        next = controls.checkMotion(ns, ticks, output, next);
+        if (pose != null && fault.isEmpty()) {
+            pose.sample(ns, ticks, h, output);
+            if (!pose.valid) {
+                controls.inhibit = pose.fault;
+                next = WheelSpeeds.STOP;
+                // Start a new local measurement only after the operator centers the sticks.
+                if (neutral && !brake && !gamepad1.b) {
+                    pose = new EncoderPose(new Pose2d(0, 0, Math.PI / 2), c);
+                    RobotLog.ii(TAG, "ns=%d event=POSE_RESET reason=%s", ns, controls.inhibit);
+                    controls.inhibit = "";
+                }
             }
         }
         boolean wasMoving = output != WheelSpeeds.STOP;
@@ -138,8 +131,8 @@ public final class OdometryCalibration extends OpMode {
         if (done) drive.stop();
         else drive.setAutonomousWheelSpeeds(output);
         if (!done && (drive.forwardLimited() || drive.forwardUnobserved())) {
-            fault = "Front guard";
-            done = true;
+            controls.inhibit = drive.forwardUnobserved()
+                    ? "Front distance unavailable" : "Front collision guard";
             drive.stop();
             output = WheelSpeeds.STOP;
         }
@@ -149,9 +142,12 @@ public final class OdometryCalibration extends OpMode {
         double left = output.frontLeft, right = output.frontRight;
         double f = (left + right) / 2, r = (left - right) / 2;
         double rate = imu.yawRateRadiansPerSecond();
-        boolean valid = pose != null && pose.valid;
+        boolean statusChanged = !previousInhibit.equals(controls.inhibit)
+                || !previousWarning.equals(controls.warning);
+        boolean valid = pose != null && pose.valid && fault.isEmpty()
+                && controls.warning.isEmpty() && controls.inhibit.isEmpty();
         Pose2d xy = valid ? pose.getPose() : null;
-        if (loops == 1 || ns - lastDisplay >= 200000000L || done) {
+        if (statusChanged || loops == 1 || ns - lastDisplay >= 200000000L || done) {
             double v = Double.POSITIVE_INFINITY;
             for (VoltageSensor sensor : hardwareMap.voltageSensor)
                 v = Math.min(v, sensor.getVoltage());
@@ -178,13 +174,16 @@ public final class OdometryCalibration extends OpMode {
             telemetry.addData(
                     "Pose m / fault", valid ? xy.xMeters + " / " + xy.yMeters : "RAW ONLY");
             telemetry.addData("F / R / V / fault", "%.2f %.2f %.2f %s", f, r, voltage, fault);
-            telemetry.addData("Limit / L / R", "%.0f%% %.3f %.3f", trials.limit() * 100, left, right);
+            telemetry.addData("Limit / L / R", "%.0f%% %.3f %.3f", controls.limit() * 100, left, right);
             telemetry.addData("FL FR RL ticks/s", "%.1f %.1f %.1f", tps[0], tps[1], tps[2]);
             telemetry.addData("Yaw / rate (rad, rad/s)", "%.3f %.3f", h, rate);
-            telemetry.addLine(moving ? "Running" : trials.ready ? "LB+RB to drive" : "Release both, center sticks");
+            telemetry.addData("Warning", controls.warning);
+            telemetry.addData("Inhibit (release B, center sticks)", controls.inhibit);
+            telemetry.addData("Front guard", RobotConfig.Safety.FRONT_TOF_VERIFIED
+                    ? "Enabled" : "Disabled: ToF unverified");
             lastDisplay = ns;
         }
-        if (changed || ns - lastLog >= 50000000L || done) {
+        if (changed || statusChanged || ns - lastLog >= 50000000L || done) {
             // One current transaction per log sample, rotating FL, FR, RL, RR.
             int motor = currentMotor;
             currentMotor = (motor + 1) % 4;
@@ -206,7 +205,8 @@ public final class OdometryCalibration extends OpMode {
                                 + " yawRateRadS=%.5f motor=%d amps=%.3f"
                                 + " yaw=%.6f dh=%.6f total=%.6f F=%.3f R=%.3f xy=%.5f,%.5f"
                                 + " v=%.4f,%.4f w=%.4f pairTicks=%d pairMps=%.4f yawResidual=%.4f"
-                                + " coastMotion=%b V=%.2f loopMs=%.3f loops=%d maxMs=%.3f fault=%s",
+                                + " coastMotion=%b V=%.2f loopMs=%.3f loops=%d maxMs=%.3f"
+                                + " warning=%s inhibit=%s fault=%s",
                             ns,
                             (ns - start) / 1000000,
                             c.layout,
@@ -217,7 +217,7 @@ public final class OdometryCalibration extends OpMode {
                             ticks[0] - prior[0],
                             ticks[1] - prior[1],
                             ticks[2] - prior[2],
-                            event, trials.limit(), left, right, tps[0], tps[1], tps[2],
+                            event, controls.limit(), left, right, tps[0], tps[1], tps[2],
                             rate, motor, amps,
                             h,
                             dh,
@@ -237,7 +237,7 @@ public final class OdometryCalibration extends OpMode {
                             dt / 1e6,
                             loops,
                             peakNs / 1e6,
-                            fault));
+                            controls.warning, controls.inhibit, fault));
             lastLog = ns;
         }
         last = ns;
@@ -252,13 +252,12 @@ public final class OdometryCalibration extends OpMode {
         System.arraycopy(ticks, 0, prior, 0, ticks.length);
     }
 
-    private static final long SESSION = 60_000_000_000L;
-
-    static final class Trials {
+    static final class Controls {
         private static final double[] LIMITS = {.2, .3, .4, .6, .8, 1};
-        private int index, previousSelect;
-        private long started;
-        boolean running, ready;
+        private int index = 1, previousSelect;
+        String inhibit = "Center sticks before driving";
+        String warning = "";
+        private final String[] weak = {"", "", ""};
 
         static double axis(double value) {
             return Math.abs(value) <= .05 ? 0 : value;
@@ -266,33 +265,67 @@ public final class OdometryCalibration extends OpMode {
 
         double limit() { return LIMITS[index]; }
 
-        boolean expired(long now) { return now - started >= 1_500_000_000L; }
+        private final long[] checkTime = new long[LAYOUT.count];
+        private final int[] check = new int[LAYOUT.count];
 
-        WheelSpeeds update(long now, double forward, double rotation, boolean held,
-                           boolean released, boolean stationary, int select) {
+        WheelSpeeds checkMotion(long ns, int[] ticks, WheelSpeeds output, WheelSpeeds next) {
+            for (int i = 0; i < ticks.length; i++) {
+                double oldPower = i == 1 ? output.frontRight : output.frontLeft;
+                double power = i == 1 ? next.frontRight : next.frontLeft;
+                boolean due = ns - checkTime[i] >= 400_000_000L;
+                if (due && oldPower != 0) checkResponse(i, check[i], ticks[i], oldPower);
+                if (power == 0 && !weak[i].isEmpty() && inhibit.isEmpty()) setWarning(i, "");
+                if (due || Math.signum(power) != Math.signum(oldPower)) {
+                    checkTime[i] = ns;
+                    check[i] = ticks[i];
+                }
+            }
+            return inhibit.isEmpty() ? next : WheelSpeeds.STOP;
+        }
+
+        private void checkResponse(int i, int previous, int current, double power) {
+            String reason = rawFault(previous, current, i, power);
+            // Allow one weak response window at low demand. Persistent stalls still stop.
+            if (inhibit.isEmpty() && !reason.isEmpty() && (Math.abs(power) > LIMITS[0]
+                    || signedTicks(previous, current, power) <= -2 || !weak[i].isEmpty())) {
+                inhibit = reason;
+            }
+            setWarning(i, reason);
+        }
+
+        private void setWarning(int i, String reason) {
+            if (weak[i].equals(reason)) return;
+            weak[i] = reason;
+            warning = "";
+            for (String message : weak) {
+                if (!message.isEmpty()) warning += (warning.isEmpty() ? "" : ", ") + message;
+            }
+        }
+
+        WheelSpeeds update(double forward, double rotation, boolean brake,
+                           boolean stationary, int select) {
             boolean neutral = forward == 0 && rotation == 0;
-            if (released && neutral && stationary && previousSelect == 0)
+            if (!brake && neutral && stationary && previousSelect == 0)
                 index = Math.max(0, Math.min(LIMITS.length - 1, index + select));
             previousSelect = select;
-            if (running && (!held || neutral || expired(now))) {
-                running = ready = false;
-            } else if (!running) {
-                if (released && neutral) ready = true;
-                else if (held && ready && !neutral) {
-                    running = true;
-                    ready = false;
-                    started = now;
-                } else if (!neutral) ready = false;
+            if (brake) inhibit = "B stop";
+            else if (neutral) {
+                inhibit = warning = "";
+                java.util.Arrays.fill(weak, "");
             }
-            if (!running) return WheelSpeeds.STOP;
+            if (neutral || !inhibit.isEmpty()) return WheelSpeeds.STOP;
             WheelSpeeds w = AutoDrive.mix(forward, rotation);
             double l = w.frontLeft * limit(), r = w.frontRight * limit();
             return new WheelSpeeds(l, r, l, r);
         }
     }
 
+    private static long signedTicks(int previous, int current, double power) {
+        return (long) (current - previous) * (power > 0 ? 1 : -1);
+    }
+
     static String rawFault(int previous, int current, int i, double power) {
-        long response = (long) (current - previous) * (power > 0 ? 1 : -1);
+        long response = signedTicks(previous, current, power);
         if (response >= 2) return "";
         return new String[] {"FL", "FR", "RL"}[i]
                 + (response <= -2 ? " reversed" : " insufficient movement");

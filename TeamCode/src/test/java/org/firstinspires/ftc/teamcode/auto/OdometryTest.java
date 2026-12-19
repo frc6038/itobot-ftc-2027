@@ -84,36 +84,58 @@ public class OdometryTest {
     }
 
     @Test
-    public void limitRequiresStationaryReleaseAndFreshPress() {
-        OdometryCalibration.Trials t = new OdometryCalibration.Trials();
-        t.update(0, 0, 0, false, true, false, 1);
-        t.update(1, 0, 0, false, true, true, 1);
+    public void limitRequiresStationaryNeutralAndFreshPress() {
+        OdometryCalibration.Controls t = new OdometryCalibration.Controls();
+        t.update(0, 0, false, false, 1);
+        t.update(0, 0, false, true, 1);
+        assertEquals(.3, t.limit(), 0);
+        t.update(0, 0, false, true, 0);
+        t.update(0, 0, false, true, -1);
         assertEquals(.2, t.limit(), 0);
         for (double limit : new double[] {.3, .4, .6, .8, 1, 1}) {
-            t.update(2, 0, 0, false, true, true, 0);
-            t.update(3, 0, 0, false, true, true, 1);
+            t.update(0, 0, false, true, 0);
+            t.update(0, 0, false, true, 1);
             assertEquals(limit, t.limit(), 0);
         }
-        t.update(4, 0, 0, false, true, true, 0);
-        t.update(5, 0, 0, false, true, true, -1);
-        assertEquals(.8, t.limit(), 0);
     }
 
     @Test
-    public void trialStopsAndRequiresNeutralRelease() {
-        OdometryCalibration.Trials t = new OdometryCalibration.Trials();
-        assertSame(WheelSpeeds.STOP, t.update(0, 1, 0, true, false, true, 0));
-        t.update(1, 0, 0, false, true, true, 0);
-        WheelSpeeds w = t.update(2, 1, 1, true, false, true, 1);
-        AutoDrive.check(w);
-        assertEquals(.2, w.frontLeft, 0);
-        assertEquals(0, w.frontRight, 0);
-        assertSame(WheelSpeeds.STOP, t.update(3, 1, 0, false, false, false, 0));
-        assertSame(WheelSpeeds.STOP, t.update(4, 1, 0, true, false, false, 0));
-        t.update(5, 0, 0, false, true, true, 0);
-        assertEquals(-.2, t.update(6, -1, 0, true, false, true, 0).frontRight, 0);
-        assertSame(WheelSpeeds.STOP, t.update(1500000006L, -1, 0, true, false, false, 0));
-        assertSame(WheelSpeeds.STOP, t.update(1500000007L, -1, 0, true, false, false, 0));
+    public void continuousDriveBeyondOneMinuteRequiresInitialNeutralAndHonorsBrake() {
+        OdometryCalibration.Controls t = new OdometryCalibration.Controls();
+        assertSame(WheelSpeeds.STOP, t.update(1, 0, false, true, 0));
+        WheelSpeeds prior = t.update(0, 0, false, true, 0);
+        for (int i = 0; i <= 610; i++) {
+            WheelSpeeds next = t.update(1, .2, false, false, 0);
+            prior = t.checkMotion(i * 100_000_000L, new int[]{3*i, 2*i, 3*i}, prior, next);
+            AutoDrive.check(prior);
+            assertEquals(.3, prior.frontLeft, 1e-9);
+            assertEquals(.2, prior.frontRight, 1e-9);
+        }
+        assertSame(WheelSpeeds.STOP, t.update(1, 0, true, false, 0));
+        assertSame(WheelSpeeds.STOP, t.update(0, 0, true, true, 0));
+        assertSame(WheelSpeeds.STOP, t.update(1, 0, false, true, 0));
+        t.update(0, 0, false, true, 0);
+        assertEquals(-.3, t.update(-1, 0, false, true, 0).frontLeft, 0);
+    }
+
+    @Test
+    public void weakResponseWarnsThenInhibitsUntilNeutral() {
+        OdometryCalibration.Controls t = new OdometryCalibration.Controls();
+        int[] ticks = new int[3];
+        t.update(0, 0, false, true, -1);
+        WheelSpeeds w = t.update(1, 0, false, true, 0);
+        t.checkMotion(0, ticks, WheelSpeeds.STOP, w);
+        assertSame(w, t.checkMotion(400000000L, ticks, w, w));
+        assertTrue(t.warning.contains("FL insufficient"));
+        assertSame(WheelSpeeds.STOP, t.checkMotion(800000000L, ticks, w, w));
+        assertSame(WheelSpeeds.STOP, t.update(-1, 0, false, false, 0));
+        t.update(0, 0, false, true, 0);
+        WheelSpeeds reverse = t.update(-1, 0, false, true, 0);
+        assertEquals(-.2, reverse.frontLeft, 0);
+        t.checkMotion(900000000L, ticks, WheelSpeeds.STOP, reverse);
+        ticks[0] = 10;
+        assertSame(WheelSpeeds.STOP, t.checkMotion(1300000000L, ticks, reverse, reverse));
+        assertTrue(t.inhibit.contains("FL reversed"));
     }
 
     @Test
