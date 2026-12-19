@@ -5,6 +5,8 @@ import static org.firstinspires.ftc.teamcode.config.RobotConfig.Vision.MAX_TARGE
 
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import org.firstinspires.ftc.teamcode.config.RobotConfig.Drive;
 import org.firstinspires.ftc.teamcode.config.RobotConfig.Intake;
 import org.firstinspires.ftc.teamcode.control.RevImuHeadingSource;
 import org.firstinspires.ftc.teamcode.drive.DriveIO;
@@ -18,6 +20,8 @@ import org.firstinspires.ftc.teamcode.vision.VisionPortalVisionIO;
 @Autonomous(name = "ITOBOT: TIMED AUTO", group = "ITOBOT")
 public final class TimedAuto extends OpMode {
     private RevMecanumDriveIO drive;
+    // Read Hub alerts only. RevMecanumDriveIO remains the sole drive writer.
+    private DcMotorEx[] driveChannels;
     private RevImuHeadingSource imu;
     private DriveSnapshot snapshot;
     private RevIntakeIO intakeIO;
@@ -33,6 +37,12 @@ public final class TimedAuto extends OpMode {
         session = AutoSession.open(this);
         try {
             drive = new RevMecanumDriveIO(hardwareMap);
+            driveChannels = new DcMotorEx[]{
+                hardwareMap.get(DcMotorEx.class, Drive.FRONT_LEFT_NAME),
+                hardwareMap.get(DcMotorEx.class, Drive.FRONT_RIGHT_NAME),
+                hardwareMap.get(DcMotorEx.class, Drive.REAR_LEFT_NAME),
+                hardwareMap.get(DcMotorEx.class, Drive.REAR_RIGHT_NAME)
+            };
             imu = new RevImuHeadingSource(hardwareMap);
             snapshot = new DriveSnapshot(hardwareMap, 3);
         } catch (RuntimeException e) {
@@ -49,7 +59,7 @@ public final class TimedAuto extends OpMode {
             unavailable = "Scoring unavailable: " + e;
             stopScoring();
         }
-        telemetry.addLine(unavailable.isEmpty() ? "RED / TIMED AUTO V1" : unavailable);
+        telemetry.addLine(unavailable.isEmpty() ? "RED / TIMED AUTO V2" : unavailable);
     }
 
     @Override public void start() {
@@ -74,6 +84,9 @@ public final class TimedAuto extends OpMode {
         int[] ticks = snapshot.read(drive);
         double yaw = imu.checkedHeadingRadians(System.nanoTime());
         if (!drive.autonomousChannelsReady()) { finish("Drive channel fault"); return; }
+        for (DcMotorEx motor : driveChannels) {
+            if (motor.isOverCurrent()) { finish("Drive overcurrent"); return; }
+        }
         TimedRoute.Phase before = route.phase;
         if (before.spinning()) {
             shooter.update();

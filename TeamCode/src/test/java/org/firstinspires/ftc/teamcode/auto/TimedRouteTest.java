@@ -168,11 +168,66 @@ public class TimedRouteTest {
         assertSame(WheelSpeeds.STOP, r.route.wheels);
     }
 
+    @Test public void pulsesStartAtEffectivePowerAndWaitForPostBrakeCapture() {
+        for (int sign : new int[]{1, -1}) {
+            for (boolean near : new boolean[]{true, false}) {
+                Run r = new Run();
+                r.until(AIM);
+                r.bearing = sign * (near ? .093 : Math.toRadians(19.9));
+                for (int i = 0; i < (near ? 4 : 9); i++) {
+                    r.step();
+                    double power = sign * (near ? .55 : .85);
+                    assertEquals(-power, r.route.wheels.frontLeft, 1e-9);
+                    assertEquals(power, r.route.wheels.frontRight, 1e-9);
+                }
+                r.step();
+                assertSame(WheelSpeeds.STOP, r.route.wheels);
+                r.frameAge = 20 * MS;
+                r.bearing = -sign * .09;
+                for (int i = 0; i < 7; i++) {
+                    r.step();
+                    assertSame(WheelSpeeds.STOP, r.route.wheels);
+                }
+                r.step();
+                assertEquals(sign * .55, r.route.wheels.frontLeft, 1e-9);
+                assertEquals(0, r.starts);
+            }
+        }
+    }
+
+    @Test public void stationaryAimAtLoggedBearingTimesOutAndParks() {
+        Run r = new Run();
+        r.until(AIM);
+        // Hub 1797717813830 ended near 0.093 rad. Simulate no movement at all.
+        r.bearing = .093;
+        long start = r.now;
+        while (r.route.phase == AIM) {
+            r.yaw -= (r.route.wheels.frontRight - r.route.wheels.frontLeft) * .013;
+            r.ticks[0] -= (int)Math.round(r.route.wheels.frontLeft * 30);
+            r.ticks[1] -= (int)Math.round(r.route.wheels.frontRight * 30);
+            r.step();
+        }
+        assertEquals(AIM_MS, (r.now - start) / MS);
+        assertEquals(0, r.starts);
+        assertEquals(DEPART, r.route.phase);
+        r.parked();
+    }
+
+    @Test public void isolatedEncoderWithoutProgressDoesNotBlockTimedLine() {
+        Run r = new Run();
+        while (r.route.phase == DRIVE_P1) {
+            r.ticks[1] -= (int)Math.round(r.route.wheels.frontRight * 30);
+            r.step();
+        }
+        assertEquals(REAR_TURN, r.route.phase);
+        assertEquals(0, r.ticks[1]);
+    }
+
     @Test public void correctedHorizontalAimBrakesBeforeSpinAndRequiresNewPostSpinFrame() {
         Run r = new Run();
         r.until(AIM);
         r.bearing = .13;
-        for (int i = 0; i < 12; i++) r.step();
+        for (int i = 0; i < 5; i++) r.step();
         assertTrue(r.route.wheels.frontLeft < 0 && r.route.wheels.frontRight > 0);
         assertEquals(1, r.route.target.rangeMeters, 1e-6);
         r.bearing = 0;
@@ -224,7 +279,7 @@ public class TimedRouteTest {
         Run r = new Run();
         r.until(AIM);
         r.bearing = -.15;
-        for (int i = 0; i < 15; i++) r.step();
+        for (int i = 0; i < 5; i++) r.step();
         assertTrue(r.route.wheels.frontLeft > 0);
         r.id = null;
         r.step();
