@@ -64,10 +64,10 @@ public class SafeMissionTest {
             WheelSpeeds w = m.output;
             AutoDrive.check(w);
             if (m.feed) {
-                assertEquals(AIM, m.stage);
+                assertEquals(SHOOT, m.stage);
                 assertSame(WheelSpeeds.STOP, w);
                 assertTrue(ready);
-                assertTrue(started >= 0 && now >= started);
+                assertTrue(started >= 0 && now - started >= 2_650_000_000L);
                 assertTrue(m.attempts <= 4);
                 assertEquals("RED SCORING", id);
             }
@@ -126,6 +126,115 @@ public class SafeMissionTest {
         }
     }
 
+    @Test public void spinTimerIsSingleUseAndOnlyNewPostSpinFramesCanUnlockFeed() {
+        Run run = new Run();
+        run.until(SPINUP);
+        assertFalse(run.m.feed);
+        long start = run.now;
+        while (run.now - start < 2_580_000_000L) {
+            // Repeat the last pre-spin frame across the readiness boundary.
+            run.age = Math.max(0, run.now + 20_000_000L - start - 2_480_000_000L);
+            run.m.shooterStarted(run.now);
+            run.step();
+            assertFalse(run.m.feed);
+            assertSame(WheelSpeeds.STOP, run.m.output);
+        }
+        run.age = 0;
+        run.until(SHOOT);
+        assertTrue(run.m.feed);
+        assertTrue(run.now - start >= 2_750_000_000L);
+        run.parked();
+    }
+
+    @Test public void invalidPostSpinLockAndSpinTimeoutParkWithoutFeeding() {
+        for (int kind = 0; kind < 5; kind++) {
+            Run run = new Run();
+            run.until(SPINUP);
+            long start = run.now;
+            while (run.now - start < 2_500_000_000L) run.step();
+            if (kind == 0) run.id = "RED AUDIENCE";
+            if (kind == 1) run.age = 120_000_000L;
+            if (kind == 2) run.x = .15;
+            if (kind == 3) run.fault = "Shooter I/O";
+            if (kind == 4) run.ready = false;
+            run.until(DEPART);
+            assertEquals(0, run.m.attempts);
+            assertFalse(run.m.prepareShooter(run.now));
+            assertEquals(kind == 4 ? SPINUP_TIMEOUT_MS : 2520, (run.now - start) / 1_000_000L);
+            run.parked();
+        }
+    }
+
+    @Test public void alignmentAndFeedHaveIndependentCutoffs() {
+        Run run = new Run();
+        run.until(AIM);
+        long start = run.now;
+        // Fresh but inconsistent ranges prevent stationary verification.
+        for (int i = 0; run.m.stage == AIM; i++) {
+            run.y = i % 2 == 0 ? .88 : .98;
+            run.step();
+        }
+        assertEquals("AIM timeout", run.m.reason);
+        assertEquals(ALIGN_MS, (run.now - start) / 1_000_000L);
+        assertEquals(-1, run.started);
+        run.parked();
+
+        run = new Run();
+        run.until(SHOOT);
+        start = run.now;
+        while (run.m.feed) run.step();
+        run.ready = false;
+        run.until(DEPART);
+        assertEquals(1, run.m.attempts);
+        assertTrue((run.now - start) / 1_000_000L <= SHOOT_MS);
+        assertFalse(run.m.prepareShooter(run.now));
+        run.parked();
+    }
+
+    @Test public void persistentMotionAfterScoringFailurePreventsDeparture() {
+        Run run = new Run();
+        run.until(SPINUP);
+        run.fault = "Camera lost";
+        for (int i = 0; i < 55; i++) {
+            run.yaw += i == 0 ? .006 : .003; // Break the quiet window, then keep drifting.
+            run.step();
+            assertSame(WheelSpeeds.STOP, run.m.output);
+        }
+        assertEquals(ABORT, run.m.stage);
+        assertEquals(-1, run.m.departureMs);
+        assertEquals("Unsafe departure: still moving", run.m.reason);
+    }
+
+    @Test public void lateApproachReservesParkingBeforeStartingShooter() {
+        Run run = new Run();
+        // Delay the first drive snapshot, without simulating a loop watchdog failure.
+        run.now += 7_000_000_000L;
+        run.until(DEPART);
+        assertEquals("PARK reserve", run.m.reason);
+        assertEquals(-1, run.started);
+        assertTrue(run.m.departureMs + parkReserveMs(run.m.route.heading) < BUDGET);
+        run.parked();
+    }
+
+    @Test public void stopAndDeadlineLatchZeroWhileSpinningOrFeeding() {
+        for (Stage stage : new Stage[]{SPINUP, SHOOT}) {
+            for (boolean stop : new boolean[]{false, true}) {
+                Run run = new Run();
+                run.until(stage);
+                run.step();
+                if (stop) run.m.abort("FTC STOP");
+                else run.now += BUDGET * 1_000_000L;
+                run.step();
+                run.step();
+                assertEquals(ABORT, run.m.stage);
+                assertEquals(stop ? "FTC STOP" : "Deadline", run.m.reason);
+                assertSame(WheelSpeeds.STOP, run.m.output);
+                assertFalse(run.m.feed);
+                assertFalse(run.m.prepareShooter(run.now));
+            }
+        }
+    }
+
     @Test public void unreadyAndInterruptedPulse() {
         Run run = new Run();
         run.until(AIM);
@@ -144,7 +253,7 @@ public class SafeMissionTest {
     @Test public void boundedRearNoiseAllowsVisionLockFeedAndDeparture() {
         Run run = new Run(.265 / 387.75);
         run.until(AIM);
-        for (int i = 0; i < 300 && run.m.stage == AIM; i++) {
+        for (int i = 0; i < 500 && run.m.tracking(); i++) {
             run.mismatch = i % 2 == 0 ? 2 : -2;
             run.step();
         }
@@ -353,22 +462,29 @@ public class SafeMissionTest {
         IntakeSubsystem intake = new IntakeSubsystem(v -> power[0] = v,
                 Intake.INTAKE_POWER, Intake.OUTTAKE_POWER, Intake.TRIGGER_DEADBAND);
         boolean spinning = false, turned = false;
-        int ms = 0, feedSteps = 0;
+        int ms = 0, feedSteps = 0, starts = 0;
         double aimYaw = Double.NaN;
         java.util.EnumSet<Stage> stages = java.util.EnumSet.noneOf(Stage.class);
         while (!run.m.done()) {
             stages.add(run.m.stage);
+            if (run.m.stage == P1 || run.m.stage == REAR_TURN || run.m.stage == AIM)
+                rig.assertStopped();
             if (run.m.prepareShooter(run.now) && !spinning) {
-                assertEquals(REAR_TURN, run.m.stage);
-                if (legacy) rig.shooter.startLegacyAuto();
-                else rig.shooter.startSafeAuto();
+                assertEquals(SPINUP, run.m.stage);
+                assertEquals(VisionCross.State.COMPLETE, run.m.vision.state);
+                assertSame(WheelSpeeds.STOP, run.m.output);
+                assertEquals(1, ++starts);
+                if (legacy) {
+                    rig.shooter.startLegacyAuto();
+                    assertTrue(rig.shooter.autoStatus().contains("shooterLeft=0.9 shooterRight=0.9 "));
+                } else rig.shooter.startSafeAuto();
                 spinning = true;
             }
             if (spinning) {
                 rig.sample(ms += 20, legacy ? 0 : 3400);
                 if (ms >= 60) rig.assertSpinning();
             }
-            if (run.m.stage == AIM) {
+            if (run.m.tracking()) {
                 if (Double.isNaN(aimYaw)) aimYaw = run.yaw + .13;
                 double error = aimYaw - run.yaw;
                 run.x = -Math.sin(error);
@@ -394,7 +510,8 @@ public class SafeMissionTest {
             if (!spinning) rig.assertStopped();
         }
         run.parked();
-        assertTrue(stages.containsAll(java.util.Arrays.asList(P1, REAR_TURN, AIM, DEPART, P2, CORNER, PARK)));
+        assertTrue(stages.containsAll(java.util.Arrays.asList(P1, REAR_TURN, AIM, SPINUP, SHOOT, DEPART, P2, CORNER, PARK)));
+        assertEquals(1, starts);
         assertTrue(feedSteps > 0 && feedSteps * 20 <= SHOOT_MS);
         assertEquals(PRELOAD, run.m.attempts);
         assertTrue(run.m.elapsed(run.now) < BUDGET);

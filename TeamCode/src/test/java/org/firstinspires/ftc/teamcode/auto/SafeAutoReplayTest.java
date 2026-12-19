@@ -67,6 +67,51 @@ public class SafeAutoReplayTest {
         }
     }
 
+    // Hub 1797715550645. Interpolate drive samples, reconstruct raw x/y from
+    // logged optical range/bearing and synthesize intermediate camera frames.
+    // END contains only drive data. Hold the last bearing with new timestamps
+    // and inject all eight RL counts on the last sample (sub-loop timing unknown).
+    @Test public void recordedFineCorrectionSurvivesRearLeftTransient() throws IOException {
+        VisionCross c = new VisionCross(0, VisionCross.Frame.CAMERA, null, null, 0);
+        c.allowScrub = true;
+        boolean restarted = false;
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(
+                getClass().getResourceAsStream("/safe-a001628-aim.csv"), StandardCharsets.UTF_8))) {
+            in.readLine();
+            double[] prev = null;
+            String line;
+            while ((line = in.readLine()) != null) {
+                double[] row = java.util.Arrays.stream(line.split(",")).mapToDouble(Double::parseDouble).toArray();
+                if (prev == null) {
+                    c.beginAlignment((long)row[0] * 1_000_000L,
+                            new int[]{(int)row[1], (int)row[2], (int)row[3]}, row[4], 0);
+                } else {
+                    boolean end = Double.isNaN(row[5]);
+                    if (end) System.arraycopy(prev, 5, row, 5, 3);
+                    for (int n = 1; n <= 4; n++) {
+                        double f = n / 4.0;
+                        int[] enc = new int[3];
+                        for (int i = 0; i < 3; i++)
+                            enc[i] = (int)Math.round(prev[i+1] + (end && n < 4 ? 0 : f) * (row[i+1] - prev[i+1]));
+                        long now = (long)((prev[0] + f * (row[0] - prev[0])) * 1e6);
+                        double heading = prev[4] + f * (row[4] - prev[4]);
+                        double x = -row[5] * Math.sin(row[6]), y = row[5] * Math.cos(row[6]) - .12;
+                        TargetObservation tag = TargetObservation.camera("RED SCORING", Math.hypot(x, y),
+                                Math.atan2(-x, y), 0, now - (long)row[7], 80, x, y, 0, 0);
+                        c.fineAlignment(now, enc, heading, tag);
+                        assertFalse(now + " " + c.reason, c.done());
+                        if (enc[2] == 1586 && now >= 12_466_000_000L && c.output.rearLeft < 0)
+                            restarted = true;
+                    }
+                }
+                prev = row;
+            }
+            assertEquals(1594, (int)prev[3]);
+            assertTrue(restarted);
+            assertTrue(c.output.rearLeft < 0);
+        }
+    }
+
     // Session 1797714646864-2116cc55-368a-402b-8b2b-202f956e0148.
     @Test public void recordedRearTurnReachesAimBeforeTimeout() throws IOException {
         rearTurn(false);
@@ -103,21 +148,16 @@ public class SafeAutoReplayTest {
                 run.r = enc[1];
                 run.mismatch = enc[2] - enc[0];
                 run.yaw = yaw;
-                if (run.started < 0 && m.prepareShooter(time)) {
-                    run.started = time;
-                    m.shooterStarted(time);
-                }
+                assertFalse(m.prepareShooter(time));
                 if (fault && replayFault) run.fault = FAULT;
                 // Sparse rows miss sub-frame peak velocity. Replay the recorded
                 // brake command as input, leave all recovery decisions to the controller.
                 if (settling) m.motion.braking = true;
-                // Simulated healthy shaft uses a prior 3400 tps TeleOp readyMs.
-                boolean ready = !replayFault && run.started >= 0 && time - run.started >= 1_326_000_000L;
-                m.step(time, enc, yaw, TargetObservation.NONE, ready, run.fault);
+                m.step(time, enc, yaw, TargetObservation.NONE, false, run.fault);
                 assertFalse(m.elapsed(time) + " " + m.reason, m.done());
                 AutoDrive.check(m.output);
             });
-            assertTrue(run.started > 0 && m.elapsed(run.started) < 4500);
+            assertEquals(-1, run.started);
             assertTrue(m.route.scrubSpreadM > 0);
             assertEquals(.698, m.route.y, .003);
             assertEquals(1.472, m.route.x, .003);
@@ -129,11 +169,13 @@ public class SafeAutoReplayTest {
                 run.id = "RED SCORING";
             }
             run.until(DEPART);
-            assertEquals(replayFault ? 0 : 4, m.attempts);
+            assertEquals(replayFault ? 0 : 3, m.attempts);
             if (replayFault) assertEquals(FAULT, m.reason);
             else {
-                assertEquals(4, m.pulses);
-                assertTrue(m.departureMs > 13000);
+                assertEquals(3, m.pulses);
+                assertTrue(m.elapsed(run.started) > 11000);
+                assertEquals("No time for another pulse", m.reason);
+                assertTrue(m.departureMs + SafeMission.parkReserveMs(m.route.heading) <= SafeMission.BUDGET);
             }
             assertEquals(-1, m.route.direction);
             run.parked();

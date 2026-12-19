@@ -17,6 +17,18 @@ abstract class MotionPrimitive {
     private WheelSpeeds previousOutput = WheelSpeeds.STOP;
 
     boolean braking, settled, allowScrub;
+    // VisionCross qualifies direction against the preceding output on camera turns.
+    // Keep an independent absolute bound here, including while coasting.
+    final int reverseLimit;
+    final boolean vision;
+
+    MotionPrimitive() { this(false); }
+
+    private MotionPrimitive(boolean vision) {
+        this.vision = vision;
+        reverseLimit = vision ? VisionCross.STARTUP_REVERSE_LIMIT : 5;
+    }
+
     int sign;
     double angularRate;
     boolean done, ready;
@@ -73,6 +85,9 @@ abstract class MotionPrimitive {
             initialized = true;
             return WheelSpeeds.STOP;
         }
+        // forVision arms one sample before it can issue power. Still check
+        // that interval for jumps, but don't credit it as a motor response.
+        boolean armedOnly = vision && last == start;
         double dt = (now - last) * 1e-9;
         last = now;
         double dh = AngleMath.normalizeRadians(heading - yaw);
@@ -88,12 +103,13 @@ abstract class MotionPrimitive {
             int delta = ticks[i] - prior[i];
             prior[i] = ticks[i];
             if (Math.abs((long) delta) > 2800 * dt + 2) return end("Encoder jump " + i);
-            if (allowScrub && !braking && sign != 0 && (i == 1 ? sign : -sign) * delta < -5)
+            if (!armedOnly && allowScrub && !braking && sign != 0
+                    && (i == 1 ? sign : -sign) * delta < -reverseLimit)
                 return end("Reversed encoder " + i);
             if (i == 0) pairDelta += delta;
             if (i == 2) pairDelta -= delta;
             if (!allowScrub && delta != 0) stillSince = now;
-            if (sign != 0) travel[i] += delta;
+            if (!armedOnly && sign != 0) travel[i] += delta;
         }
         if (!allowScrub && Math.abs(pairDelta) > 1500 * dt + 4) return end("FL/RL rate mismatch");
         if (sign == 0) {
@@ -278,7 +294,6 @@ abstract class MotionPrimitive {
         private static final long STARTUP_TIMEOUT_NS = 1_500_000_000L;
         private static final long RESPONSE_NS = 550_000_000L;
         final double angle;
-        private final boolean vision;
         private boolean visualStop;
         double demand;
         private double checkpointYaw, power, load;
@@ -316,7 +331,7 @@ abstract class MotionPrimitive {
         }
 
         private Turn(double magnitudeRadians, boolean vision) {
-            this.vision = vision;
+            super(vision);
             if (!(magnitudeRadians > 0 && magnitudeRadians <= Math.PI))
                 throw new IllegalArgumentException("Turn magnitude must be in (0, pi]");
             angle = magnitudeRadians;
@@ -331,9 +346,9 @@ abstract class MotionPrimitive {
             boolean wheelResponse = false;
             for (int i = 0; i < travel.length; i++) {
                 int direction = i == 1 ? sign : -sign;
-                if (direction * travel[i] < -5) return end("Reversed encoder " + i);
+                if (direction * travel[i] < -reverseLimit) return end("Reversed encoder " + i);
                 int advance = direction * (travel[i] - checkpoint[i]);
-                if (allowScrub && trimSign == 0 && !braking && advance < -5) return end("Reversed encoder " + i);
+                if (allowScrub && trimSign == 0 && !braking && advance < -reverseLimit) return end("Reversed encoder " + i);
                 if (advance < 2) missing = i;
                 if (direction * travel[i] > 12) wheelResponse = true;
             }

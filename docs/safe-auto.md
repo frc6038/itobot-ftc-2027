@@ -46,10 +46,29 @@ USB hedefinin Control Hub olduğunu doğrulayın. SAFE AUTO sürüş profili `/s
 
 - P1, Point2 ve PARK ayrı düz hatlardır. IMU yönü süreklidir. Dönüşte üç enkoder ayrı izlenir. Ön tekerlerin ortak hareket sınırı 40 tik + ortalama mutlak ön teker yolunun %6’sı, en çok 180 tiktir. Teker başına sınır 3000 tiktir. Bunlar yazılım sınırlarıdır. Merkez kayması ve gerçek saha konumu belirsizdir. PARK sonrasında ek dönüş yoktur.
 - f35c582 sürümünün 1797710441905 oturumunda RED SCORING hizalaması tamamlandı. Geçmiş atış profili olmadığı için atıcı kapalı kaldı. DEPART 11235 ms’de başladı, 16335 ms’de hedef 154,755° iken 157,843° ile durdu. Duruş ve son düzeltme tamamlandıktan sonra DEPART ve CORNER için görev düzeyinde 4° kabul edilir. Arka dönüşün 3° sınırı, IMU denetleyicisi ve hareket korumaları değişmedi. Park dönüşü güncel durulmuş IMU yönünden hesaplanır.
-- Kamera hazırsa P1 duruşundan sonra arka dönüş başlarken iki atıcı motoru %90 sabit güçle çalışır. Geçici Legacy açık çevrim seçimi her koşuda doğrudan uygulanır. En az 2,5 s sonra, robot durmuşken ve taze RED SCORING kilidi varken intake ve feeder birlikte açılır. Mil hızı ölçülmez. Hub aşırı akım uyarısı veya motor kanalı hatası atışı durdurur. Sıkışma ya da hasar fark ederseniz derhal FTC STOP kullanın.
-- Main ve SON SON SON TELEOP aynı atıcıyı %95 güçte çalıştırır. Main’de 2,5 s sonra RT iki besleme motorunu birlikte açar. RT bırakıldığında atıcı dönmeye devam eder.
-- İlk beslemeden itibaren 5 s içinde en fazla dört deneme yapılır. 550 ms komut süresi geçici bir sınırdır. TeleOp kaydında 544 ms açık kalan RT komutu vardır. Tek parça geçiş süresi ölçülmedi. Hız düşerse iki besleme çıkışı kesilir ve o deneme tüketilir. Yeni deneme için tekrar kilit ve hız gerekir. Parça çıkışını ölçen sensör yoktur. Dört ön yük dışında parça alınmamalıdır. PULSES_COMPLETE yalnızca komutları sayar.
-- Sabit PARK rezervi yoktur. Besleme bittiğinde tüm üst mekanizmalar kapanır. Kamera, atıcı veya besleme hatasında sürüş sağlıklıysa PARK denenir. Kritik sürüş, IMU veya enkoder hatasında, mekanizmalar güvenle kapatılamazsa ya da START’tan itibaren 29 s dolduğunda görev durur.
+- Main ve SON SON SON TELEOP atıcıyı %95 güçte çalıştırır. Main’de 2,5 s sonra RT iki besleme motorunu birlikte açar. RT bırakıldığında atıcı dönmeye devam eder.
+
+## SAFE AUTO atış sırası
+
+1. P1, REAR_TURN ve AIM boyunca iki atıcı, intake ve feeder kapalı kalır. AIM için üst sınır 5 s, ilk hedefi bulmak için 3 s’dir. Yalnız RED SCORING kabul edilir.
+2. Kamera hizalaması ve hedef kilidi tamamlanınca, şasi en az 250 ms durmuşken sürüş çıkışlarına sıfır yazılır. SPINUP girişinde iki atıcıya bir kez %90 açık çevrim komutu verilir. Mil hızı ölçülmez.
+3. İki motor komutundan itibaren 2500 ms beklenir. Ardından en az 150 ms’ye yayılmış en az üç farklı yeni kareyle hizalama doğrulanır. Kare yaşı en çok 100 ms olabilir. SPINUP, kilit doğrulaması dahil en çok 3200 ms sürer.
+4. SHOOT sırasında intake ve feeder birlikte çalışır. İlk beslemeden itibaren en çok 5 s içinde, her biri 550 ms hedefli en fazla dört deneme yapılır. Her denemeden sonra kilit yenilenir. Parça çıkış sensörü yoktur. PULSES_COMPLETE yalnızca komutları sayar.
+5. Hedef kaybı, kamera veya atış hatası tüm atış çıkışlarını kapatır. Şasi hareketliyse duruşu doğrulamak için en fazla 1 s beklenir. Duruş doğrulanırsa güncel IMU yönünden DEPART → P2 → CORNER → PARK izlenir. Kritik sürüş, IMU veya enkoder hatası, duramama, FTC STOP, B veya START’tan itibaren 29 s sınırı görevi keser.
+
+## PARK için ayrılan süre
+
+1797715550645 oturumunda P1’in ilk sürüşü ve duruşu 295–2461 ms arasındaydı. Hassas yaklaşma dahil P1 3913 ms’de bitti. İki park hattının ilk sürüşleri için 2 × 2166 ms ve P1’in iki katını aşan yaklaşık 1716 tik için 800 tik/sn üzerinden 2145 ms hesaplanır. Toplam yuvarlanarak 6500 ms alınır.
+
+Aynı kayıtta arka dönüş 6469 ms sürdü. Orta bölümde yön yaklaşık 40°/s değişti. Bu hızla 180° için 4500 ms gerekir. Önceki 4553 ms’lik yaklaşık 116° çıkış dönüşü de dikkate alınarak iki daha kısa dönüşün kalkış ve duruşlarına toplam 3000 ms ayrılır. Kalan dönüş açıları güncel IMU yönü ve nominal hat yönlerinden hesaplanır. Nominal 107,77° için toplam park payı yaklaşık 12,2 s’dir. Kayıtta `parkReserveMs` izlenebilir. Hassas yaklaşmalar ve kayma süreyi uzatabilir. Bu tahmin sahada PARK süresini garanti etmez.
+
+Park payı dışında hızlanma, yeni kilit, bir tam besleme ve 100 ms komut payı kalmıyorsa atış atlanır. Sonraki her deneme için de en az 650 ms kalmalıdır.
+
+## a001628 oturumu ve tekrar testi
+
+1797715550645 oturumunda AIM 10382 ms’de başladı. 12592 ms’de sol komut −%2,63 ve RL 1586 idi. 12729 ms’de RL 1594 iken `Reversed vision encoder 2` ile görev kesildi. Mekanik neden kesinleşmedi. İnce dönüşün ilk 200 ms’sinde önceki güç en çok %20 ise ters yönde en fazla 10 tik tolere edilir. Sonrasında veya daha yüksek güçte 5 tik sınırı uygulanır. Her tekerin en ileri konumundan geri hareketi izlenir. Sabit kalan bir okuma yeni ters hareket sayılmaz. Sıkışma, ani enkoder sıçraması, ters IMU yönü ve yol sınırları ayrıca denetlenir.
+
+`SafeAutoReplayTest` AIM ve END satırlarını kullanır. Kayıtlar arasındaki sürüş örnekleri ve kamera kareleri simüle edilir. END satırında hedef verisi yoktur. Test son hedef açısını korur ve sekiz tiki son örnekte uygular. Yeni sürümle fiziksel atış ve PARK henüz doğrulanmadı.
 
 ## e49738e koşusu ve tekrar testi
 

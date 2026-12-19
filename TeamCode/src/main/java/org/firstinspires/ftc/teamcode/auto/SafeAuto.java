@@ -103,6 +103,7 @@ public final class SafeAuto extends OpMode {
         start = System.nanoTime();
         mission = new SafeMission(calibration.scale, start);
         session.offer("mode=AUTO scale=" + calibration.scale + " inventory=" + SafeMission.PRELOAD
+                + " alignWindowMs=" + SafeMission.ALIGN_MS + " spinupTimeoutMs=" + SafeMission.SPINUP_TIMEOUT_MS
                 + " shootWindowMs=" + SafeMission.SHOOT_MS + " scoringFault=" + scoringFault);
         if (mission.done()) { finish(null); return; }
         if (cancelled()) { finish("Operator abort"); return; }
@@ -146,23 +147,18 @@ public final class SafeAuto extends OpMode {
             stationary = rest.ready;
             if (!stationary) return;
         }
-        boolean aiming = mission.stage == AIM;
+        boolean tracking = mission.tracking();
         TargetObservation raw = TargetObservation.NONE;
-        if (aiming || mission.stage == P1 || mission.stage == REAR_TURN) {
-            raw = observe(aiming);
+        if (tracking || mission.stage == P1 || mission.stage == REAR_TURN) {
+            raw = observe(tracking);
         }
         long now = System.nanoTime();
         if (stream.done()) scoringFault = stream.reason;
-        if (live && scoringFault.isEmpty() && mission.prepareShooter(now)) {
+        if (spinning && scoringFault.isEmpty()) {
             try {
                 if (!intakeIO.channelReady()) {
                     scoringFault = "Intake channel or overcurrent fault";
                 } else {
-                    if (!spinning) {
-                        spinning = true;
-                        shooter.startLegacyAuto();
-                        mission.shooterStarted(System.nanoTime());
-                    }
                     shooter.update();
                     scoringFault = shooter.gate.fault;
                 }
@@ -174,8 +170,8 @@ public final class SafeAuto extends OpMode {
             stopScoring();
             session.offer("scoringFaultMs=" + mission.elapsed(now) + mechanismStatus() + " reason=" + scoringFault);
         }
+        boolean wasAiming = mission.stage == AIM;
         mission.step(now, ticks, yaw, raw, spinning && shooter.readyToFeed(), scoringFault);
-        if (mission.stage == AIM && !scoringFault.isEmpty()) mission.skipScoring(scoringFault);
         if (mission.done()) { finish(null); return; }
         if (spinning && (!live || !mission.prepareShooter(now))) {
             stopScoring();
@@ -187,7 +183,7 @@ public final class SafeAuto extends OpMode {
             return;
         }
         if (mission.feed && !spinning) mission.skipScoring("Shooter unavailable during feed");
-        if (mission.feed || aiming && mission.output != WheelSpeeds.STOP) {
+        if (spinning || mission.stage == AIM && mission.output != WheelSpeeds.STOP) {
             if (!raw.isFresh(commit, MAX_TARGET_AGE_NANOS) || mission.scoringLeft(commit) <= 0) {
                 mission.skipScoring("Stale scoring command");
                 stopScoring();
@@ -202,7 +198,7 @@ public final class SafeAuto extends OpMode {
             }
             if (!scoringFault.isEmpty()) {
                 stopScoring();
-                if (mission.stage == AIM) mission.skipScoring(scoringFault);
+                mission.skipScoring(scoringFault);
             }
         }
         if (mission.done()) { finish(null); return; }
@@ -216,6 +212,17 @@ public final class SafeAuto extends OpMode {
         if (drive.forwardLimited() || drive.forwardUnobserved()) {
             finish("Front obstacle or sensor unavailable");
             return;
+        }
+        // The AIM -> SPINUP edge is the only start request, after committing STOP.
+        if (wasAiming && mission.stage == SPINUP) {
+            long at = System.nanoTime();
+            if (cancelled() || at - cycle >= 100_000_000L || mission.output != WheelSpeeds.STOP) {
+                finish("Unsafe shooter start");
+                return;
+            }
+            if (!live || !raw.isFresh(at, MAX_TARGET_AGE_NANOS) || !mission.prepareShooter(at))
+                mission.skipScoring("Stale shooter start");
+            else startShooter();
         }
         DryRoute r = mission.route;
         TargetObservation t = mission.vision.corrected;
@@ -231,6 +238,7 @@ public final class SafeAuto extends OpMode {
                 + " direction=" + r.direction + " scrubSpreadM=" + r.scrubSpreadM
                 + " scoringFault=" + scoringFault + " spinning=" + spinning + mechanismStatus()
                 + " ready=" + (spinning && shooter.readyToFeed()) + " feed=" + mission.feed
+                + (mission.tracking() ? " parkReserveMs=" + SafeMission.parkReserveMs(r.heading) : "")
                 + " attempts=" + mission.attempts + mission.straightStatus() + " reason=" + mission.reason);
         if (now - report >= 200_000_000L) {
             report = now;
@@ -240,6 +248,27 @@ public final class SafeAuto extends OpMode {
             telemetry.addData("Attempts / pulses", "%d / %d", mission.attempts, mission.pulses);
             if (spinning) shooter.show(telemetry);
         }
+    }
+
+    private void startShooter() {
+        try {
+            if (!intakeIO.channelReady()) {
+                scoringFault = "Intake channel or overcurrent fault";
+            } else {
+                shooter.startLegacyAuto();
+                scoringFault = shooter.gate.fault;
+                if (scoringFault.isEmpty() && shooter.bothCommanded()) {
+                    spinning = true;
+                    mission.shooterStarted(System.nanoTime());
+                    return;
+                }
+                if (scoringFault.isEmpty()) scoringFault = "Shooter unavailable";
+            }
+        } catch (RuntimeException e) {
+            scoringFault = "Shooter start: " + e;
+        }
+        stopScoring();
+        mission.skipScoring(scoringFault);
     }
 
     private String mechanismStatus() {
@@ -299,10 +328,14 @@ public final class SafeAuto extends OpMode {
     }
 
     @Override public void stop() {
+        terminal = true;
         try { halt(); }
         finally {
-            if (session != null) session.finish("END " + (mission != null && !mission.done()
-                    ? "AUTO ABORT STOP attempts=" + mission.attempts : result));
+            if (mission != null && !mission.done()) {
+                mission.abort("FTC STOP");
+                result = "AUTO ABORT STOP attempts=" + mission.attempts;
+            }
+            if (session != null) session.finish("END " + result);
             try { if (snapshot != null) snapshot.close(); }
             finally { if (camera != null) camera.close(); }
         }

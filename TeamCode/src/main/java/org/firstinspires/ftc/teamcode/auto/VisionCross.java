@@ -37,6 +37,10 @@ final class VisionCross {
     TargetObservation corrected = TargetObservation.NONE;
     WheelSpeeds output = WheelSpeeds.STOP;
     private final int[] prior = new int[3], check = new int[3], distance = new int[3];
+    // 1797715550645: RL moved eight ticks against a 2.63% ramp command.
+    // Allow up to two stopped RL noise bands only during initial take-up.
+    static final int STARTUP_REVERSE_LIMIT = 10;
+    private final int[] reverseTravel = new int[3];
     private long start, acquiredAfter, last, stillSince, lastFrame, checkTime;
     final int[] visionTravel = new int[3];
     private final MotionPrimitive.PivotRest pivotRest = new MotionPrimitive.PivotRest();
@@ -199,7 +203,14 @@ final class VisionCross {
             visionTravel[i] += delta;
             distance[i] += Math.abs(delta);
             double power = i == 1 ? output.frontRight : output.frontLeft;
-            if (power != 0 && Math.signum(power) * (ticks[i] - check[i]) < -5)
+            // Attribute this interval to the previous command. Track retreat from
+            // best progress, even after a long forward run. Never count a held
+            // reading again when the startup allowance expires.
+            int advance = (int)Math.signum(power) * delta;
+            reverseTravel[i] = power == 0 ? 0 : Math.max(0, reverseTravel[i] - advance);
+            boolean starting = rotation != null && Math.abs(power) <= .20
+                    && now - checkTime <= 200_000_000L;
+            if (advance < 0 && reverseTravel[i] > (starting ? STARTUP_REVERSE_LIMIT : 5))
                 return abort("Reversed vision encoder " + i);
             if (distance[i] > 500) return targetFailure("Vision encoder limit " + i);
             if (!allowScrub && delta != 0) stillSince = now;
@@ -323,13 +334,17 @@ final class VisionCross {
             previousMagnitude = Math.abs(bearing);
             previousDirection = direction;
             candidateFrame = 0;
-            checkpoint(now, ticks);
+            commandYaw = yaw;
+            checkTime = 0;
             rotation = MotionPrimitive.Turn.forVision(now, ticks, yaw, bearing);
             rotation.allowScrub = allowScrub;
             return WheelSpeeds.STOP;
         }
         WheelSpeeds wheels = rotation.followBearing(now, ticks, yaw, bearing);
-        if (!rotation.done) return wheels;
+        if (!rotation.done) {
+            if (checkTime == 0 && MotionPrimitive.PivotRest.powered(wheels)) checkTime = now;
+            return wheels;
+        }
         if (!rotation.settled) return abort(rotation.state);
         rotation = null;
         settledAt = stillSince = now;

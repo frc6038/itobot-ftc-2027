@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.auto;
 import static org.firstinspires.ftc.teamcode.auto.SafeMission.Stage.*;
 import static org.firstinspires.ftc.teamcode.math.AngleMath.normalizeRadians;
 import static org.firstinspires.ftc.teamcode.config.RobotConfig.Vision.*;
+import static org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.LEGACY_SPINUP_MS;
 
 import com.pedropathing.geometry.BezierLine;
 import com.pedropathing.geometry.Pose;
@@ -17,7 +18,7 @@ import java.util.Arrays;
 /** Relative straight travel and continuous IMU heading. Only the OpMode commits outputs. */
 final class SafeMission {
     static final int PRELOAD = Mission.MAX_POLLEN;
-    enum Stage { P1, REAR_TURN, AIM, SETTLE, DEPART, P2, CORNER, PARK, COMPLETE, ABORT }
+    enum Stage { P1, REAR_TURN, AIM, SPINUP, SHOOT, SETTLE, DEPART, P2, CORNER, PARK, COMPLETE, ABORT }
     static final Pose[] POINTS = {
         Route.point(58.924, 7.7911, 90.0),
         Route.point(58.7151, 29.1077, 90.5613),
@@ -37,8 +38,16 @@ final class SafeMission {
         return Math.abs(normalizeRadians(a - heading)) + Math.abs(normalizeRadians(b - a));
     }
 
-    // Provisional TimedAuto windows from main. No per-ball timing is measured.
-    static final long SPINUP_MS = 3000, SHOOT_MS = 5000;
+    static final long ALIGN_MS = 5000, SPINUP_TIMEOUT_MS = 3200, SHOOT_MS = 5000;
+    private static final long COMMIT_MS = 100;
+    // Two first-pass lines (~2.17 s each plus 1,716 extra ticks at ~800 tps)
+    // and two pivots (~1.5 s overhead each plus the remaining yaw at ~40 deg/s).
+    // Provisional Hub estimates, see docs/safe-auto.md. Recompute as AIM turns.
+    static long parkReserveMs(double heading) {
+        double radians = Math.min(rotation(heading, true, true), rotation(heading, false, false));
+        return 6500 + 3000 + (long)Math.ceil(Math.toDegrees(radians) * 1000 / 40);
+    }
+
     // Provisional RT cap near a 544 ms permitted TeleOp command in the Hub
     // log. This is not a measured ball transit time.
     static final long FEED_MS = 550;
@@ -52,7 +61,7 @@ final class SafeMission {
     private final int[] prior = new int[3], reverseTicks = new int[3];
     long departureMs = -1;
     private long last, stillSince, pulseEnd;
-    private long spinStart = -1, feedStart = -1, alignedAt = -1;
+    private long stageStart, spinStart = -1, lastTarget;
     private double yaw, goal, settledHeading;
     MotionPrimitive motion;
     private int sign;
@@ -118,22 +127,21 @@ final class SafeMission {
 
     private void aim(long now, int[] ticks) {
         stage = AIM;
+        stageStart = now;
         route.monitorPivot(true);
         vision.beginAlignment(now, ticks, route.heading, AIM_BEARING_OFFSET_RADIANS);
     }
 
-    void skipScoring(String why) {
-        if (stage != AIM) { abort(why); return; }
-        output = WheelSpeeds.STOP;
-        depart(why);
-    }
+    boolean tracking() { return stage == AIM || stage == SPINUP || stage == SHOOT; }
 
-    private void depart(String why) {
+    void skipScoring(String why) {
+        if (!tracking()) { abort(why); return; }
+        output = WheelSpeeds.STOP;
         feed = false;
         scoring = pulses == PRELOAD && pulses > 0 ? "PULSES_COMPLETE"
                 : attempts > 0 ? "PARTIAL" : "NONE";
         reason = why;
-        departureMs = elapsed(last);
+        stageStart = last;
         stage = SETTLE;
         // A target can disappear in a live turn. Recalculate from the settled heading.
         if (last - stillSince >= 250_000_000L) planDeparture();
@@ -141,6 +149,7 @@ final class SafeMission {
 
     private void planDeparture() {
         // pivot() takes the shortest turn from the current settled IMU heading.
+        departureMs = elapsed(last);
         pivot(DEPART, route.advance());
     }
 
@@ -220,9 +229,9 @@ final class SafeMission {
         if (first) straight(P1);
         if (stage == SETTLE) {
             if (now - stillSince >= 250_000_000L) planDeparture();
-        } else if (stage == AIM) {
-            if (!scoringFault.isEmpty()) skipScoring(scoringFault);
-            else score(now, ticks, raw, ready);
+            else if (now - stageStart >= 1_000_000_000L) abort("Unsafe departure: still moving");
+        } else if (tracking()) {
+            score(now, ticks, raw, ready, scoringFault);
         } else if (motion == null) {
             if (now - stillSince >= 250_000_000L) arrived(now, ticks);
         } else {
@@ -247,73 +256,92 @@ final class SafeMission {
     }
 
     boolean prepareShooter(long now) {
-        // Start at the stationary P1 boundary, before the IMU pivot ramp.
-        return (stage == REAR_TURN || stage == AIM) && elapsed(now) < BUDGET;
+        return (stage == SPINUP || stage == SHOOT) && scoringLeft(now) > 0;
     }
 
-    void shooterStarted(long now) { spinStart = now; }
+    void shooterStarted(long now) {
+        if (stage == SPINUP && spinStart < 0) spinStart = now;
+    }
 
-    boolean spinTimedOut(long now) {
-        return spinStart >= 0 && now - spinStart >= SPINUP_MS * 1_000_000L;
+    private long beforePark(long now) {
+        return BUDGET - elapsed(now) - parkReserveMs(route.heading);
     }
 
     long scoringLeft(long now) {
-        long left = BUDGET - elapsed(now);
-        return feedStart < 0 ? left : Math.min(left, SHOOT_MS - (now - feedStart) / 1_000_000L);
+        long limit = stage == AIM ? ALIGN_MS : stage == SPINUP ? SPINUP_TIMEOUT_MS : SHOOT_MS;
+        return Math.min(beforePark(now), limit - (now - stageStart) / 1_000_000L);
     }
 
-    private void score(long now, int[] ticks, TargetObservation raw, boolean ready) {
+    private void score(long now, int[] ticks, TargetObservation raw, boolean ready, String fault) {
         if (!vision.done()) {
             output = vision.fineAlignment(now, ticks, route.heading, raw);
-            if (vision.state == VisionCross.State.COMPLETE) {
-                settledHeading = route.heading;
-                alignedAt = now;
-            }
+            // Drive faults take priority even if a mechanism failed on the same cycle.
             if (vision.state == VisionCross.State.ABORT && !vision.targetFailed) {
                 abort(vision.reason);
                 return;
             }
         } else vision.corrected = vision.project(raw);
-        if (vision.targetFailed || scoringLeft(now) <= 100) {
-            skipScoring(vision.targetFailed ? vision.reason : "Scoring cutoff");
+        if (!fault.isEmpty()) { skipScoring(fault); return; }
+        if (vision.targetFailed) { skipScoring(vision.reason); return; }
+        if (scoringLeft(now) <= 0) {
+            skipScoring(beforePark(now) <= 0 ? "PARK reserve" : stage + " timeout");
             return;
         }
-        if (vision.state != VisionCross.State.COMPLETE) return;
+        if (stage == AIM && beforePark(now) < LEGACY_SPINUP_MS + ShotLock.SETTLE_MS + FEED_MS + COMMIT_MS) {
+            skipScoring("PARK reserve");
+            return;
+        }
+        // Qualify the initial lock during the stationary verification window.
+        // A new correction invalidates all earlier lock frames.
+        if (vision.state != VisionCross.State.COMPLETE && vision.state != VisionCross.State.VERIFY_ALIGNMENT) {
+            lock.reset();
+            return;
+        }
         TargetObservation t = vision.corrected;
-        boolean aligned = "RED SCORING".equals(t.identity)
-                && Math.abs(t.bearingRadians) <= Math.toRadians(30)
-                && Math.abs(t.bearingRadians - AIM_BEARING_OFFSET_RADIANS) <= AIM_TOLERANCE_RADIANS
-                && t.isFresh(now, MAX_TARGET_AGE_NANOS);
-        if (!aligned) { depart("Lock lost"); return; }
-        if (Math.abs(normalizeRadians(route.heading - settledHeading)) > .005) {
+        if (!"RED SCORING".equals(t.identity) || !t.isFresh(now, MAX_TARGET_AGE_NANOS)
+                || t.timestampNanos < lastTarget
+                || !(t.rangeMeters >= VisionCross.MIN_CAPTURE && t.rangeMeters <= VisionCross.MAX_CAPTURE)
+                || !(Math.abs(t.bearingRadians - AIM_BEARING_OFFSET_RADIANS) <= AIM_TOLERANCE_RADIANS)) {
+            skipScoring("Lock lost");
+            return;
+        }
+        lastTarget = t.timestampNanos;
+        boolean still = now - stillSince >= 250_000_000L;
+        if (stage == AIM) {
+            if (!lock.update(t, now, still) || vision.state != VisionCross.State.COMPLETE) return;
+            settledHeading = route.heading;
+            lock.reset();
+            stage = SPINUP;
+            stageStart = now;
+            return;
+        }
+        if (!still || Math.abs(normalizeRadians(route.heading - settledHeading)) > .005) {
             skipScoring("Movement after vision verification");
             return;
         }
-        boolean locked = lock.update(t, now, now - stillSince >= 250_000_000L);
-        if (feedStart < 0 && now - alignedAt >= SPINUP_MS * 1_000_000L) {
-            depart("Scoring lock timeout");
-            return;
-        }
-        if (spinStart < 0 || now < spinStart) return;
-        if (!ready && feedStart < 0 && spinTimedOut(now)) {
-            depart("Shaft not ready");
-            return;
+        // Only frames captured after the physical start plus the full Legacy
+        // interval may contribute to the independent pre-feed lock.
+        if (stage == SPINUP && (spinStart < 0
+                || t.timestampNanos - spinStart < LEGACY_SPINUP_MS * 1_000_000L)) return;
+        boolean locked = lock.update(t, now, still);
+        if (stage == SPINUP) {
+            if (!locked || !ready) return;
+            stage = SHOOT;
+            stageStart = now;
         }
         if (feed) {
-            // Split the bounded RT window across at most four starts. A speed
-            // dip cuts both outputs immediately and consumes this attempt.
-            boolean complete = now >= pulseEnd;
-            if (!locked || !ready || complete) {
+            if (!locked || !ready) {
+                skipScoring(!locked ? "Lock lost" : "Shooter not ready");
+            } else if (now >= pulseEnd) {
                 feed = false;
                 lock.reset();
-                if (complete && locked && ready) pulses++;
-                if (!locked || attempts == PRELOAD) depart(!locked ? "Lock lost" : "Feed budget exhausted");
+                if (++pulses == PRELOAD) skipScoring("Feed budget exhausted");
             }
+        } else if (scoringLeft(now) < FEED_MS + COMMIT_MS) {
+            skipScoring("No time for another pulse");
         } else if (locked && ready && attempts < PRELOAD) {
-            if (feedStart < 0) feedStart = now;
-            long duration = Math.min(FEED_MS, scoringLeft(now) - 100);
             attempts++;
-            pulseEnd = now + duration * 1_000_000L;
+            pulseEnd = now + FEED_MS * 1_000_000L;
             feed = true;
         }
     }

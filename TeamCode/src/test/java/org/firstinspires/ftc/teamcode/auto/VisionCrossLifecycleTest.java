@@ -41,6 +41,70 @@ public class VisionCrossLifecycleTest {
         assertTrue(new VisionCross(0, VisionCross.Frame.ROBOT, VisionMount.UNKNOWN, ZERO, 0).done());
     }
 
+    // Reconstruct the reported RL transient from 1797715550645. Other inputs are synthetic.
+    @Test public void fineTurnToleratesOneLowPowerBacklashSample() {
+        VisionCross c = new VisionCross(0, VisionCross.Frame.CAMERA, ZERO, ZERO, 0);
+        c.allowScrub = true;
+        int[] ticks = {0, 0, 1589};
+        long now = DT;
+        c.beginAlignment(now, ticks, 0, 0);
+        for (int i = 0; i < 20 && c.rotation == null; i++) {
+            now += DT;
+            c.fineAlignment(now, ticks, 0, tag(now, 1, .10));
+        }
+        ticks[2] -= 3; // Movement while armed, before power, must not supply motor progress.
+        now += 26_300_000L;
+        c.fineAlignment(now, ticks, 0, tag(now, 1, .10));
+        assertEquals(-.0263, c.output.rearLeft, 1e-6);
+        assertEquals(0, c.rotation.travel[2]);
+        ticks[2] = 1594;
+        now += DT;
+        c.fineAlignment(now, ticks, 0, tag(now, 1, .10));
+        assertFalse(c.reason, c.done());
+        for (int n = 0; n < 12; n++) {
+            now += DT;
+            c.fineAlignment(now, ticks, 0, tag(now, 1, .10));
+        }
+        assertFalse(c.reason, c.done()); // Holding the same count is not additional reversal.
+    }
+
+    @Test public void fineTurnProtectsEachEncoderDuringStartupAndAfterProgress() {
+        for (int wheel = 0; wheel < 3; wheel++) {
+            for (boolean startup : new boolean[]{true, false}) {
+                VisionCross c = new VisionCross(0, VisionCross.Frame.CAMERA, ZERO, ZERO, 0);
+                c.allowScrub = true;
+                long now = DT;
+                int[] ticks = new int[3];
+                c.beginAlignment(now, ticks, 0, 0);
+                for (int i = 0; i < 20 && c.output.frontLeft == 0; i++) {
+                    now += DT;
+                    c.fineAlignment(now, ticks, 0, tag(now, 1, .20));
+                }
+                assertTrue(c.output.frontLeft < 0);
+                double heading = 0;
+                if (!startup) {
+                    for (int n = 0; n < 12; n++) {
+                        now += DT;
+                        ticks[0] -= 2;
+                        ticks[1] += 2;
+                        ticks[2] -= 2;
+                        heading += .004;
+                        c.fineAlignment(now, ticks, heading, tag(now, 1, .20 - heading));
+                    }
+                    assertTrue(c.reason, c.output.frontRight > .20);
+                }
+                for (int i = 0; i < (startup ? 6 : 3); i++) {
+                    ticks[wheel] += wheel == 1 ? -2 : 2;
+                    now += DT;
+                    c.fineAlignment(now, ticks, heading, tag(now, 1, .20 - heading));
+                }
+                assertEquals("Reversed vision encoder " + wheel, c.reason);
+                assertFalse(c.targetFailed);
+                assertSame(WheelSpeeds.STOP, c.output);
+            }
+        }
+    }
+
     private static final class Fixture {
         final VisionCross cross;
         long now = DT;
