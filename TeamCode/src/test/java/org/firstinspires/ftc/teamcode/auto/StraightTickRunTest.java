@@ -9,8 +9,8 @@ import org.junit.Test;
 public class StraightTickRunTest {
     private static final long DT = 20_000_000L;
 
-    private StraightTickTest.Run armed(int sign) {
-        StraightTickTest.Run run = new StraightTickTest.Run();
+    private MotionPrimitive.Straight armed(int sign) {
+        MotionPrimitive.Straight run = new MotionPrimitive.Straight();
         for (int i = 0; i < 16; i++)
             assertSame(WheelSpeeds.STOP, run.step(i * DT, new int[3], 3.13, 0));
         assertTrue(run.ready);
@@ -21,7 +21,7 @@ public class StraightTickRunTest {
     @Test
     public void bothDirectionsBrakeSettleAndNeverRestart() {
         for (int sign : new int[] {1, -1}) {
-            StraightTickTest.Run run = armed(sign);
+            MotionPrimitive.Straight run = armed(sign);
             int x = 0;
             boolean stopped = false;
             for (int i = 17; i < 200 && !run.done; i++) {
@@ -44,7 +44,7 @@ public class StraightTickRunTest {
     @Test
     public void correctsWrappedHeadingInBothDirectionsAndAbortsOnRelease() {
         for (int sign : new int[] {1,-1}) {
-            StraightTickTest.Run run = armed(sign);
+            MotionPrimitive.Straight run = armed(sign);
             WheelSpeeds w = run.step(17 * DT, new int[3], -3.13, sign);
             AutoDrive.check(w);
             assertTrue(w.frontLeft > w.frontRight);
@@ -55,7 +55,7 @@ public class StraightTickRunTest {
 
     @Test
     public void rejectsMissingDataStallReversalAndStaleLoop() {
-        StraightTickTest.Run run = armed(1);
+        MotionPrimitive.Straight run = armed(1);
         for (int i = 17; i <= 46; i++) run.step(i * DT, new int[3], 3.13, 1);
         assertTrue(run.done && run.state.contains("Stall"));
         for (int[] bad : new int[][] {null, new int[4], {-6,0,0}, {80,80,80}, {22,0,-22}}) {
