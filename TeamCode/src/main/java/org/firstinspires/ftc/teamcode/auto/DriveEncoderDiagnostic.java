@@ -16,6 +16,8 @@ public final class DriveEncoderDiagnostic extends OpMode {
     private int[] origin;
     private int selected = -1;
     private long start;
+    private long lastLogNs;
+    private static final String TAG = "ITOBOT_DRIVE";
     private boolean released;
     private String result = "Release controls";
 
@@ -54,6 +56,20 @@ public final class DriveEncoderDiagnostic extends OpMode {
                 for (int i = 0; i < pose.layout.count; i++)
                     if (i != selected && end[i] != origin[i]) crossed = true;
                 result = names[selected] + ": " + delta + classify(delta, crossed);
+                int[] deltas = new int[4];
+                for (int i = 0; i < 4; i++) {
+                    deltas[i] = end[i] - origin[i];
+                }
+
+                android.util.Log.i(TAG,
+                        "END wheel=" + names[selected]
+                        + " elapsedMs=" + (now - start) / 1_000_000L
+                        + " origin=" + java.util.Arrays.toString(origin)
+                        + " end=" + java.util.Arrays.toString(end)
+                        + " delta=" + java.util.Arrays.toString(deltas)
+                        + " crossed=" + crossed
+                        + " result=" + result);
+
                 selected = -1;
             }
             int[] ticks = io.positions();
@@ -63,7 +79,13 @@ public final class DriveEncoderDiagnostic extends OpMode {
                 selected = wheel;
                 released = false;
                 start = now;
-                origin = ticks;
+                origin = ticks.clone();
+                lastLogNs = now;
+
+                android.util.Log.i(TAG,
+                        "START wheel=" + names[wheel]
+                        + " power=0.15"
+                        + " origin=" + java.util.Arrays.toString(origin));
                 io.setWheelSpeeds(
                         new WheelSpeeds(
                                 wheel == 0 ? .15 : 0,
@@ -71,19 +93,43 @@ public final class DriveEncoderDiagnostic extends OpMode {
                                 wheel == 2 ? .15 : 0,
                                 wheel == 3 ? .15 : 0));
             }
-            for (int i = 0; i < 4; i++)
+            double[] velocities = new double[4];
+
+            for (int i = 0; i < 4; i++) {
+                velocities[i] = io.velocity(i);
                 telemetry.addData(
                         names[i],
                         "expected %s, actual %d ticks / %+.1f ticks/s",
                         i == selected ? "+" : "idle",
                         ticks[i],
-                        io.velocity(i));
+                        velocities[i]);
+            }
             telemetry.addData("Last pulse", result);
             telemetry.addData("Yaw deg", Math.toDegrees(yaw));
             telemetry.addData(
                     "XY in",
                     pose.valid ? Route.inches(pose.getPose()).toString() : "Uncalibrated/invalid");
-            telemetry.addData("V", ShooterSubsystem.voltage(hardwareMap));
+            double voltage = ShooterSubsystem.voltage(hardwareMap);
+            telemetry.addData("V", voltage);
+
+            if (selected >= 0 && now - lastLogNs >= 100_000_000L) {
+                int[] deltas = new int[4];
+
+                for (int i = 0; i < 4; i++) {
+                    deltas[i] = ticks[i] - origin[i];
+                }
+
+                android.util.Log.i(TAG,
+                        "SAMPLE wheel=" + names[selected]
+                        + " elapsedMs=" + (now - start) / 1_000_000L
+                        + " ticks=" + java.util.Arrays.toString(ticks)
+                        + " delta=" + java.util.Arrays.toString(deltas)
+                        + " tps=" + java.util.Arrays.toString(velocities)
+                        + " yawDeg=" + Math.toDegrees(yaw)
+                        + " voltage=" + voltage);
+
+                lastLogNs = now;
+            }
         } catch (RuntimeException e) {
             stop();
             throw e;
@@ -92,5 +138,11 @@ public final class DriveEncoderDiagnostic extends OpMode {
 
     public void stop() {
         if (io != null) io.stop();
+
+        if (selected >= 0) {
+            android.util.Log.i(TAG,
+                    "ABORT wheel=" + names[selected]);
+            selected = -1;
+        }
     }
 }

@@ -21,6 +21,11 @@ import org.firstinspires.ftc.teamcode.vision.VisionPortalVisionIO;
 /** Shared TeleOp controls; the selected profile governs shooter and feeder availability. */
 abstract class BaseTeleOp extends OpMode {
     private final TeleOpProfile profile;
+    private long lastShooterLogNs;
+    private boolean lastFeedRequested;
+    private boolean lastFeeding;
+    private boolean lastShooterReady;
+
     private DriveSubsystem drive;
     private RevMecanumDriveIO wheels;
     private RevImuHeadingSource heading;
@@ -106,7 +111,9 @@ abstract class BaseTeleOp extends OpMode {
     @Override
     public void start() {
         if (lift != null) lift.startDirect(gamepad1.x, gamepad1.y);
-        if (profile.shooterEnabled()) {
+        if (profile == TeleOpProfile.LEGACY_POWER) {
+            shooter.startLegacyTeleOp();
+        } else if (profile.shooterEnabled()) {
             if (RobotConfig.Vision.TELEOP_FEED_VERIFIED) {
                 shotLock = new ShotLock(alliance, RobotConfig.Vision.AIM_BEARING_OFFSET_RADIANS,
                         RobotConfig.Vision.MIN_RANGE_METERS, RobotConfig.Vision.MAX_RANGE_METERS);
@@ -154,9 +161,38 @@ abstract class BaseTeleOp extends OpMode {
         boolean still = request && aiming && shotLock != null && shooter.gate.ready
                 && drive.stationaryCommand() && !gamepad1.a && wheels.wheelsStopped()
                 && heading.settledForShot();
-        boolean feeding = commandFeeder(shooter, request, assisted, shotLock, target, still, System.nanoTime());
+        boolean feeding = profile == TeleOpProfile.LEGACY_POWER
+                ? shooter.feed(request)
+                : commandFeeder(shooter, request, assisted, shotLock, target, still, System.nanoTime());
         telemetry.addData("RT mode / feeding", "%s / %b", assisted ? "Assisted" : "Manual", feeding);
-        if (profile == TeleOpProfile.COMPETITION) shooter.show(telemetry);
+
+        if (profile == TeleOpProfile.COMPETITION) {
+            shooter.show(telemetry);
+
+            long logNow = System.nanoTime();
+            boolean ready = shooter.gate.ready;
+
+            boolean changed =
+                    request != lastFeedRequested
+                    || feeding != lastFeeding
+                    || ready != lastShooterReady;
+
+            if (changed || logNow - lastShooterLogNs >= 50_000_000L) {
+                shooter.logTuningSample();
+
+                android.util.Log.i("ITOBOT_SHOOTER",
+                    "FEED ms=" + logNow / 1_000_000
+                    + " requested=" + request
+                    + " permitted=" + feeding
+                    + " ready=" + ready);
+
+                lastShooterLogNs = logNow;
+                lastFeedRequested = request;
+                lastFeeding = feeding;
+                lastShooterReady = ready;
+            }
+        }
+
         showProfileTelemetry();
         telemetry.addData("Front ToF", !RobotConfig.Safety.FRONT_TOF_VERIFIED ? "OFF"
                 : wheels.forwardUnobserved() ? "No valid reading" : wheels.forwardLimited()
@@ -202,7 +238,10 @@ abstract class BaseTeleOp extends OpMode {
             if (!lift.fault().isEmpty()) telemetry.addData("Lift fault", lift.fault());
         }
         telemetry.addData("Shooter/feeder", profile == TeleOpProfile.TEST
-                ? "DISABLED (0 power)" : ShooterSubsystem.approved()
+                ? "DISABLED (0 power)"
+                : profile == TeleOpProfile.LEGACY_POWER
+                ? "LEGACY OPEN LOOP 95% - " + shooter.gate.fault
+                : ShooterSubsystem.approved()
                 ? (RobotConfig.Vision.TELEOP_FEED_VERIFIED ? "RT manual / LB+RT vision, both speed gated"
                         : "RT speed gated / LB+RT locked") : "LOCKED - shaft control not validated");
     }

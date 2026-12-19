@@ -41,20 +41,20 @@ public final class RobotConfig {
         public static final String RIGHT_NAME = "shooterRight";
         public static final String FEEDER_NAME = "feeder";
         // Common shaft. Only the right encoder supplies feedback. No competition defaults.
-        public static final double SHARED_TARGET_TPS = Double.NaN;
+        public static final double SHARED_TARGET_TPS = 3400.0;
         public static final double RIGHT_TICKS_PER_FLYWHEEL_REV = Double.NaN; // Display only.
-        public static final double FEEDFORWARD = Double.NaN; // V / (tick/s)
-        public static final double KP = Double.NaN; // V / (tick/s)
-        public static final double KI = Double.NaN; // V / tick
-        public static final double MAX_POWER = Double.NaN; // Normalized limit in (0, 1].
-        public static final boolean VALIDATED = false;
+        public static final double FEEDFORWARD = 0.003364; // V / (tick/s)
+        public static final double KP = 0.0005; // V / (tick/s)
+        public static final double KI = 0.001; // V / tick
+        public static final double MAX_POWER = 1.0; // Normalized limit in (0, 1].
+        public static final boolean VALIDATED = true;
         // Optional per-channel trip levels in amps. NaN leaves telemetry only.
         public static final double LEFT_MAX_AMPS = Double.NaN, RIGHT_MAX_AMPS = Double.NaN;
         public static final double TOLERANCE = .03, RECOVERY = .05;
         public static final long SETTLE_MS = 200, RESPONSE_MS = 500, TRACKING_MS = 4000;
         public static final long MAX_SAMPLE_GAP_MS = 150;
         // Only the unloaded diagnostic may issue these open-loop commands.
-        public static final double BASELINE_POWER = .95, PULSE_POWER = .15;
+        public static final double BASELINE_POWER = .95, PULSE_POWER = .40;
         public static final DcMotor.Direction LEFT_DIRECTION = DcMotor.Direction.FORWARD;
         public static final DcMotor.Direction RIGHT_DIRECTION = DcMotor.Direction.REVERSE;
         public static final DcMotor.Direction FEEDER_DIRECTION = DcMotor.Direction.REVERSE;

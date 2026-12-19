@@ -31,8 +31,8 @@ public class ShooterTuningTest {
         releaseAndRest();
         tick(20, 'X');
         assertEquals(left ? LEFT_PULSE : RIGHT_PULSE, session.run);
-        assertEquals(left ? .15 : 0, rig.l.power, 0);
-        assertEquals(left ? 0 : .15, rig.r.power, 0);
+        assertEquals(left ? org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.PULSE_POWER : 0, rig.l.power, 0);
+        assertEquals(left ? 0 : org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.PULSE_POWER, rig.r.power, 0);
         assertEquals(left ? BRAKE : FLOAT, rig.l.behavior);
         assertEquals(left ? FLOAT : BRAKE, rig.r.behavior);
         for (int i = 1; i <= 10; i++) {
@@ -157,7 +157,9 @@ public class ShooterTuningTest {
         assertEquals(2, w.left / w.count, 0);
         assertEquals(3, w.right / w.count, 0);
         assertEquals(.95 * 11 / w.mean, w.candidate, 1e-12);
-        assertFalse(ShooterSubsystem.approved());
+        rig.shooter.start();
+        rig.assertStopped();
+        assertFalse(rig.shooter.gate.fault.isEmpty());
     }
 
     @Test

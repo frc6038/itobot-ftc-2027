@@ -2,7 +2,7 @@ package org.firstinspires.ftc.teamcode.opmode;
 
 /** Profile-specific lift access and shooter/feeder outputs. */
 enum TeleOpProfile {
-    COMPETITION, TEST;
+    COMPETITION, TEST, LEGACY_POWER;
 
     boolean liftEnabled(boolean competitionEnabled, boolean bench, boolean travelVerified) {
         if (this == TEST) return bench || travelVerified;
@@ -10,10 +10,10 @@ enum TeleOpProfile {
     }
 
     boolean shooterEnabled() {
-        return this == COMPETITION;
+        return this != TEST;
     }
 
     double feederPower(boolean intakeAndFeedRequested) {
-        return this == COMPETITION && intakeAndFeedRequested ? 1.0 : 0.0;
+        return this != TEST && intakeAndFeedRequested ? 1.0 : 0.0;
     }
 }

@@ -21,7 +21,7 @@ public final class ShooterSubsystem {
         RIGHT_PULSE,
         BASELINE,
         TRIAL,
-        COMPETITION;
+        COMPETITION, LEGACY_TELEOP;
 
         boolean controlled() {
             return this == TRIAL || this == COMPETITION;
@@ -42,6 +42,8 @@ public final class ShooterSubsystem {
     private Run run = Run.OFF;
     private DcMotorEx coasting;
     private long lastSample, lastCurrent;
+    private long legacyStarted;
+    private static final double LEGACY_POWER = 0.95;
     private boolean feeding, requested;
     double battery = Double.NaN, leftAmps = Double.NaN, rightAmps = Double.NaN;
     int ticks;
@@ -109,6 +111,10 @@ public final class ShooterSubsystem {
                 && validLimit(RIGHT_MAX_AMPS);
     }
 
+    public void startLegacyTeleOp() {
+        begin(Run.LEGACY_TELEOP);
+    }
+
     public void start() {
         begin(Run.COMPETITION);
     }
@@ -129,6 +135,11 @@ public final class ShooterSubsystem {
             }
             run = next;
             if (!readHardware(true)) return;
+            if (next == Run.LEGACY_TELEOP) {
+                legacyStarted = clock.getAsLong();
+                setSharedPower(LEGACY_POWER);
+                return;
+            }
             double speed = right.getVelocity();
             ticks = right.getCurrentPosition();
             if (!Double.isFinite(speed)
@@ -219,6 +230,10 @@ public final class ShooterSubsystem {
         if (run == Run.OFF) return;
         try {
             long now = clock.getAsLong();
+            if (run == Run.LEGACY_TELEOP) {
+                readHardware(false);
+                return;
+            }
             if (!gate.fresh(now)) {
                 trip("Feedback gap/clock");
                 return;
@@ -246,6 +261,16 @@ public final class ShooterSubsystem {
     public boolean feed(boolean request) {
         try {
             requested = request;
+            if (run == Run.LEGACY_TELEOP) {
+                if (!channelsOk()) {
+                    trip("Legacy motor channel fault");
+                    return false;
+                }
+                feeding = request && gate.fault.isEmpty()
+                        && clock.getAsLong() - legacyStarted >= 2500;
+                feeder.setPower(feeding ? 1.0 : 0.0);
+                return feeding;
+            }
             if (request
                     && run == Run.COMPETITION
                     && (!channelsOk() || !gate.fresh(clock.getAsLong()))) {
@@ -276,6 +301,25 @@ public final class ShooterSubsystem {
 
     long lastSampleMs() {
         return lastSample;
+    }
+
+
+    public void logTuningSample() {
+        android.util.Log.i("ITOBOT_SHOOTER",
+            String.format(java.util.Locale.US,
+                "ms=%d run=%s target=%.2f actual=%.2f error=%.2f "
+                + "power=%.5f ff=%.5f pi=%.5f voltage=%.3f "
+                + "leftA=%.3f rightA=%.3f ready=%b recovering=%b "
+                + "peak=%.2f readyMs=%d recoveryMs=%d fault=%s",
+                lastSample, run, gate.target, gate.speed,
+                gate.target - gate.speed,
+                run == Run.BASELINE ? BASELINE_POWER :
+                    run.pulse() ? PULSE_POWER : controller.power,
+                controller.feedforward, controller.correction,
+                battery, leftAmps, rightAmps,
+                gate.ready, gate.recovering,
+                gate.peak, gate.readyMs, gate.recoveryMs,
+                gate.fault));
     }
 
     public void show(Telemetry t) {

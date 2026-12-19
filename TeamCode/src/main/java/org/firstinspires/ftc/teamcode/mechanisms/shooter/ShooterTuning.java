@@ -12,6 +12,9 @@ import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystem.Run;
 @TeleOp(name = "ITOBOT: Shooter RPM Tuning", group = "Diagnostics")
 public final class ShooterTuning extends OpMode {
     private Session session;
+    private long lastLogNs;
+    private Run lastLoggedRun;
+    private String lastLoggedResult = "";
 
     public void init() {
         hardwareMap.get(DcMotorEx.class, RobotConfig.Intake.NAME).setPower(0);
@@ -48,6 +51,41 @@ public final class ShooterTuning extends OpMode {
             telemetry.addData("Start / min V", "%.2f / %.2f", session.startV, session.minV);
             session.shooter.show(telemetry);
             Window w = session.window;
+            long logNow = System.nanoTime();
+
+            boolean changed = session.run != lastLoggedRun
+                    || !session.result.equals(lastLoggedResult);
+
+            if (changed || (session.run != OFF
+                    && logNow - lastLogNs >= 100_000_000L)) {
+
+                session.shooter.logTuningSample();
+
+                if (changed) {
+                    android.util.Log.i("ITOBOT_SHOOTER",
+                        "result=" + session.result
+                        + " pulses=" + session.passed);
+
+                    if (w.complete) {
+                        android.util.Log.i("ITOBOT_SHOOTER",
+                            String.format(java.util.Locale.US,
+                                "SUMMARY mean=%.3f pp=%.3f n=%d "
+                                + "voltage=%.3f leftA=%.3f rightA=%.3f "
+                                + "startV=%.3f minV=%.3f candidateFF=%.9f",
+                                w.mean, w.high - w.low, w.count,
+                                w.volts / w.count,
+                                w.left / w.count,
+                                w.right / w.count,
+                                session.startV, session.minV,
+                                w.candidate));
+                    }
+                }
+
+                lastLogNs = logNow;
+                lastLoggedRun = session.run;
+                lastLoggedResult = session.result;
+            }
+
             if (w.complete) {
                 telemetry.addData(
                         "Stable mean / p-p ticks/s / n",

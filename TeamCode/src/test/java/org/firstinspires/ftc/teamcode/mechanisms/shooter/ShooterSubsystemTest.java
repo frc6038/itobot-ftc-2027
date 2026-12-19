@@ -149,7 +149,7 @@ public class ShooterSubsystemTest {
         for (int ms = 20; ms <= 500; ms += 20) {
             rig.ms = ms;
             rig.shooter.update();
-            assertTrue(rig.r.power <= .15 + 1e-9);
+            assertTrue(rig.r.power <= org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.PULSE_POWER + 1e-9);
             assertEquals(rig.r.power, rig.l.power, 0);
             assertEquals(0, rig.controller.integralVolts, 0);
             assertFalse(rig.shooter.feed(true));
@@ -166,7 +166,7 @@ public class ShooterSubsystemTest {
                         left.mock(),
                         right.mock(),
                         feeder.mock(),
-                        ShaftController.configured(),
+                        new ShaftController(Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN),
                         () -> 0,
                         () -> 12,
                         false,
@@ -174,7 +174,7 @@ public class ShooterSubsystemTest {
                         Double.NaN,
                         Double.NaN);
         s.begin(ShooterSubsystem.Run.LEFT_PULSE);
-        assertEquals(.15, left.power, 0);
+        assertEquals(org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter.PULSE_POWER, left.power, 0);
         assertEquals(0, right.power, 0);
         assertFalse(s.feed(true));
         s.stop();
@@ -248,8 +248,6 @@ public class ShooterSubsystemTest {
 
     @Test
     public void noUnvalidatedOrTestProfileFallback() {
-        assertFalse(ShooterSubsystem.approved());
-        assertFalse(ShaftController.configured().valid(false));
         for (boolean disabled : new boolean[] {true, false}) {
             Rig rig = new Rig(disabled, disabled, Double.NaN, Double.NaN);
             rig.shooter.start();
@@ -315,5 +313,52 @@ public class ShooterSubsystemTest {
         assertEquals(0, rig.l.power, 0);
         assertEquals(0, rig.r.power, 0);
         assertFalse(rig.shooter.gate.ready);
+    }
+
+    @Test
+    public void explicitLegacyModeSupportsUncalibratedShooter() {
+        Rig rig = new Rig(false, false, Double.NaN, Double.NaN);
+        rig.shooter.startLegacyTeleOp();
+
+        assertEquals(.95, rig.l.power, 0);
+        assertEquals(.95, rig.r.power, 0);
+        assertFalse(rig.shooter.feed(true));
+
+        rig.ms = 2499;
+        assertFalse(rig.shooter.feed(true));
+
+        rig.ms = 2500;
+        assertTrue(rig.shooter.feed(true));
+
+        assertFalse(rig.shooter.feed(false));
+        rig.assertFeed(false);
+
+        rig.shooter.stop();
+        rig.assertStopped();
+        assertFalse(rig.shooter.feed(true));
+    }
+
+    @Test
+    public void legacyModeStopsOnHardwareFault() {
+        Rig rig = new Rig(false, false, Double.NaN, Double.NaN);
+        rig.shooter.startLegacyTeleOp();
+        rig.ms = 2500;
+
+        assertTrue(rig.shooter.feed(true));
+
+        rig.r.enabled = false;
+        rig.shooter.update();
+
+        rig.assertStopped();
+        assertFalse(rig.shooter.gate.fault.isEmpty());
+    }
+
+    @Test
+    public void legacyCannotActivateInDisabledProfile() {
+        Rig rig = new Rig(true, false, Double.NaN, Double.NaN);
+        rig.shooter.startLegacyTeleOp();
+
+        rig.assertStopped();
+        assertFalse(rig.shooter.feed(true));
     }
 }
