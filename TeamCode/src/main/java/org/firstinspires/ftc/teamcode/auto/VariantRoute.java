@@ -18,9 +18,15 @@ final class VariantRoute {
     private static final long MS = 1_000_000L;
     final CompetitionVariant variant;
     private final boolean direct;
+    final VariantPath path;
 
     static VariantRoute direct(CompetitionVariant variant, long now) {
-        return new VariantRoute(variant, now, true);
+        return new VariantRoute(variant, now, true, new VariantPath(variant.field, true));
+    }
+
+    static VariantRoute fallback(long now) {
+        CompetitionVariant red = CompetitionVariant.RED_NORMAL;
+        return new VariantRoute(red, now, true, red.path);
     }
     private final HorizontalAimController aim;
     private static final int NEAR_PULSE_MS = 80, FAR_PULSE_MS = 180, AIM_BRAKE_MS = 120;
@@ -39,10 +45,11 @@ final class VariantRoute {
     String reason = "";
 
     VariantRoute(CompetitionVariant variant, long now) {
-        this(variant, now, false);
+        this(variant, now, false, variant.path);
     }
 
-    private VariantRoute(CompetitionVariant variant, long now, boolean direct) {
+    private VariantRoute(CompetitionVariant variant, long now, boolean direct, VariantPath path) {
+        this.path = path;
         this.direct = direct;
         this.variant = variant;
         start = since = now;
@@ -50,7 +57,7 @@ final class VariantRoute {
         aim = direct ? null : new HorizontalAimController(AIM_KP, .55, .85,
                 AIM_TOLERANCE_RADIANS, AIM_BEARING_OFFSET_RADIANS, MAX_TARGET_AGE_NANOS);
         if (direct && variant.directScoring()) phase = SPINUP;
-        if (!variant.enabled()) abort(variant.blockReason());
+        if (!path.reachesLoadingZone()) abort(variant.blockReason());
     }
 
     long elapsed(long now) { return (now - start) / MS; }
@@ -112,7 +119,6 @@ final class VariantRoute {
 
     private void move(long now, long age) {
         boolean turn = phase.turn();
-        VariantPath path = variant.path;
         boolean reverseFirst = direct && phase == DRIVE_P1;
         // Transform the reversed heading before reflection to keep the continuous IMU branch.
         double targetHeading = reverseFirst ? variant.field.heading(DRIVE_P1.heading + 180) : path.heading(phase);

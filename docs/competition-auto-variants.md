@@ -1,6 +1,6 @@
 # BIOBUZZ otonom seçenekleri
 
-Ana yarışma rotası **DIRECT SHOOT**. Operatörün fiziksel kabulü `golden/direct-shoot-v1` etiketindeki RED DIRECT SHOOT için geçerlidir (`9823aa1a96a17679c8efcc97e5c11b3d01912de2`). RED NORMAL aynı komut izini kullanır. Yeni APK ve dönüştürülmüş rotalar sahada doğrulanmalıdır. Driver Station'da 30 saniye zamanlayıcıyla INIT → START kullanılır. Ek onay yok.
+Ana yarışma rotası **DIRECT SHOOT**. Operatörün fiziksel kabulü `golden/direct-shoot-v1` etiketindeki RED DIRECT SHOOT için geçerlidir (`9823aa1a96a17679c8efcc97e5c11b3d01912de2`). RED NORMAL son PARK fazına kadar aynı komut izini kullanır. Yeni APK ve dönüştürülmüş rotalar sahada doğrulanmalıdır. Driver Station'da 30 saniye zamanlayıcıyla INIT → START kullanılır. Ek onay yok.
 
 ## ITOBOT: RED DIRECT SHOOT
 
@@ -16,7 +16,7 @@ INIT → START ile sürüş sıfırda tutulur. İki atıcı %90 açık çevrimde
 | CORNER sağa | 291.1808° | −0.60 | ≤2700 + 300 |
 | P2 → PARK geri | 291.1808° | −0.60 | 2400 + 450 |
 
-Noktalar aşağıdaki IDENTITY satırıyla aynıdır. P1'de REAR_TURN yoktur. Nominal toplam üst sınır 21800 ms, döngü ve yazım gecikmeleri hariç. Gerçek atış mesafesi P1'den daha uzundur. Dönüştürülmüş rotalarda isabet, geri sürüş süresi ve park ayrıca ölçülmeli.
+Yedek rota P2’ye kadar IDENTITY satırını izler ve (10.9649, 97.3269) inçte biter. P1'de REAR_TURN yoktur. Nominal toplam üst sınır 21800 ms, döngü ve yazım gecikmeleri hariç. Gerçek atış mesafesi P1'den daha uzundur. Dönüştürülmüş rotalarda isabet, geri sürüş süresi ve park ayrıca ölçülmeli.
 
 [Başlangıç kuralı G304](https://ftc-resources.firstinspires.org/ftc/game/manual-11) için duvar teması ve dört ön yük dahil gerçek yerleşimi kontrol edin. Modelde ön erişim 7.7911 inç olduğunda duvara temas var. Ön erişim 8 inç ise aynı pivotta taşma olur. Gerçek gövde, ön çıkıntılar ve arka kamera ölçülmeden yerleşim doğrulanamaz.
 
@@ -49,8 +49,8 @@ NORMAL ve PARK aynı izi izler. Son iki satır MIRROR ve PARK MIRROR için ortak
 
 | Dönüşüm | START | P1 | P2 | PARK | P1 şasi | DEPART / P2 | CORNER / PARK |
 |---|---|---|---|---|---:|---:|---:|
-| IDENTITY | 58.924, 7.7911, 90 | 58.7151, 29.1077, 90.5613 | 32.6338, 41.4057, 154.755 | 10.9649, 97.3269, 111.1808 | 270.5613 | 334.755 | 291.1808 |
-| BOTH | 85.076, 136.2089, 270 | 85.2849, 114.8923, 270.5613 | 111.3662, 102.5943, 334.755 | 133.0351, 46.6731, 291.1808 | 450.5613 | 514.755 | 471.1808 |
+| IDENTITY | 58.924, 7.7911, 90 | 58.7151, 29.1077, 90.5613 | 32.6338, 41.4057, 154.755 | 13.0335, 91.9884, 111.1808 | 270.5613 | 334.755 | 291.1808 |
+| BOTH | 85.076, 136.2089, 270 | 85.2849, 114.8923, 270.5613 | 111.3662, 102.5943, 334.755 | 130.9665, 52.0116, 291.1808 | 450.5613 | 514.755 | 471.1808 |
 | RED PARK MIRROR | 60, 136.2089, −90 | 59.7911, 114.8923, −90.5613 | 32.6338, 102.5943, −155.636926 | 10.9649, 97.3269, −166.337215 | −270.5613 | −335.636926 | −346.337215 |
 | BLUE PARK MIRROR | 84, 7.7911, 90 | 84.2089, 29.1077, 89.4387 | 111.3662, 41.4057, 24.363074 | 133.0351, 46.6731, 13.662785 | −90.5613 | −155.636926 | −166.337215 |
 
@@ -78,7 +78,9 @@ MIRROR için frenler dahil nominal üst sınır 11520 ms. Döngü ve donanım ge
 
 FieldEnvelopeTest her doğru ve pivotta 1001 örnek kullanır. [Kurulum rehberindeki FLOWER konumları](https://ftc-resources.firstinspires.org/ftc/field/eventfieldguide) için duvarlarda yaklaşık 6 × 6 inç kutular, merkezde 49.46 × 38.95 inç çerçeve alınır. Kırmızı park x=0–11, y=96–120, mavi park x=133–144, y=24–48 kabul edilir.
 
-**Modelin sınırları** — Tam 15.5822 × 16 inç dikdörtgen ve ayrıca 14.5822 × 16 inç gövdenin arkasına ortalanmış 3 × 1 inç kamera varsayımı taranır. Dört nominal iz de duvarları ve orta çizgiyi aşmadı, FLOWER ve çerçeveyle çakışmadı, kendi park bölgesine girdi. MIRROR başlangıç FLOWER yan payı 1 inç, P1 dönüşünde orta çizgi payı yaklaşık 1.04 inç, son duvar payı yaklaşık 1.50 inçtir. NORMAL son duvar payı yaklaşık 0.69 inçtir.
+**Modelin sınırları** — Tam 15.5822 × 16 inç dikdörtgen ve ayrıca 14.5822 × 16 inç gövdenin arkasına ortalanmış 3 × 1 inç kamera varsayımı taranır. Dört nominal iz de duvarları ve orta çizgiyi aşmadı, FLOWER ve çerçeveyle çakışmadı, kendi park bölgesine girdi. MIRROR başlangıç FLOWER yan payı 1 inç, P1 dönüşünde orta çizgi payı yaklaşık 1.04 inç, son duvar payı yaklaşık 1.50 inçtir. Yalnız Competition grubundaki RED NORMAL, BLUE NORMAL, RED PARK ve BLUE PARK için son geri sürüş 2200 ms, azami güç 0.60 ve fren 450 ms. Rampa ve yavaşlama hesaba katıldığında P2’den itibaren mesafe (2200 − 305) / (2400 − 305) oranında değişir. Nominal mesafe 59.97 inçten 54.25 inçe düşer, tam dikdörtgenin son duvar payı 0.69 inçten 2.76 inçe çıkar.
+
+**Park puanı riski** — Pivot artık bölge dışında. Kamera hariç gövdenin arka kenar orta noktası kırmızıda (10.580, 98.321), mavide (133.420, 45.679) inç ile içeride kalır. Kısmi örtüşme azalır. Kısa sürüş veya yön hatası park puanını kaybettirebilir. Gerçek duvar açıklığı ve park kabulü saha testi bekliyor.
 
 **Fiziksel kabul** — Sürüşten önce pivot merkezine göre gerçek ön, arka ve yan sınırlar ile kamera gövdesi, kablolar, lift ve diğer çıkıntılar ölçülmeli. Depoda mutlak ölçüler yok. Kamera için belgelenen 12 cm eski montaja göre değişimdir. Öne erişim 7.7911 inçi aşarsa başlangıç duvarla çakışır. 8 inçlik olumsuz örnek testte bunu gösterir. Duvar temasını ve gerçek ölçüleri doğrulamadan çalıştırmayın. Arka engel algılama yok. Boş sahada STOP, iki yönde ayrı ayrı dönüşler, P2, kısa geri sürüş, batarya ve yük etkisi, fren mesafesi, son park örtüşmesi ve diğer robotlarla açıklık kontrol edilmeli.
 

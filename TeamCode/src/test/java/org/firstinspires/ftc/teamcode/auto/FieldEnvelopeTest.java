@@ -68,7 +68,11 @@ public class FieldEnvelopeTest {
     }
 
     private void sweep(FieldRoute f, boolean direct) {
-        VariantPath p = new VariantPath(f);
+        VariantPath p = new VariantPath(f, direct);
+        if (!p.mirror) {
+            Box envelope = new Box(p.parkX, p.parkY, Math.toRadians(p.heading(PARK)), -7.7911, 7.7911, 8);
+            assertEquals(direct ? 2.758952 : .690322, Math.min(envelope.x, 144-envelope.x) - envelope.rx, 1e-6);
+        }
         double[][] poses = {
             {p.startX, p.startY, f.heading(direct ? 270 : 90)},
             {p.p1X, p.p1Y, f.heading(DRIVE_P1.heading + (direct ? 180 : 0))},

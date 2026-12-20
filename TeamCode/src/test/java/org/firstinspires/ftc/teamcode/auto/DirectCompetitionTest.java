@@ -61,8 +61,17 @@ public class DirectCompetitionTest {
         assertEquals(score ? SPINUP : DRIVE_P1, route.phase);
         assertEquals(v.field.x(mirror ? 60 : 58.924), v.path.startX, 1e-8);
         assertEquals(v.field.y(7.7911), v.path.startY, 1e-8);
-        assertEquals(v.field.flipX ? 133.0351 : 10.9649, v.path.parkX, 1e-8);
-        assertEquals(v.field.flipX ? 46.6731 : 97.3269, v.path.parkY, 1e-8);
+        boolean shortened = selection != null && !mirror;
+        int parkMs = mirror ? 1080 : shortened ? 2200 : 2400;
+        assertEquals(parkMs, route.path.driveMs(PARK));
+        assertEquals(mirror ? 1080 : 2400, v.path.driveMs(PARK)); // Legacy Vision
+        for (TimedRoute.Phase phase : TimedRoute.Phase.values()) {
+            if (phase != PARK) assertEquals(v.path.driveMs(phase), route.path.driveMs(phase));
+        }
+        FieldRoute alliance = v.field.flipX ? FieldRoute.BOTH : FieldRoute.IDENTITY;
+        assertEquals(alliance.x(shortened ? 13.03353007 : 10.9649), route.path.parkX, 1e-8);
+        assertEquals(alliance.y(shortened ? 91.98836062 : 97.3269), route.path.parkY, 1e-8);
+        int parkStart = -1;
         boolean departed = false, cornered = false;
         int[] ticks = new int[3];
         double yaw = 3;
@@ -97,7 +106,19 @@ public class DirectCompetitionTest {
             trace.update(ByteBuffer.allocate(24).putInt(route.phase.ordinal()).putInt(stops)
                     .putInt((int)Math.round(w.frontLeft * 1e6)).putInt((int)Math.round(w.frontRight * 1e6))
                     .putInt((int)Math.round(w.rearLeft * 1e6)).putInt((int)Math.round(w.rearRight * 1e6)).array());
-            if (route.done()) break;
+            if (route.phase == PARK) {
+                if (parkStart < 0) {
+                    parkStart = t;
+                    // Baseline affca0e through the transition into PARK.
+                    assertEquals(mirror ? 3868186997L : score ? 4218363547L : 3938780980L, trace.getValue());
+                } else {
+                    assertEquals(t - parkStart >= parkMs, w == WheelSpeeds.STOP);
+                }
+            }
+            if (route.done()) {
+                assertEquals(parkMs + 460, t - parkStart); // 450 ms brake sampled at 20 ms
+                break;
+            }
             ticks[0] += (int)Math.round(w.frontLeft * 30);
             ticks[1] += (int)Math.round(w.frontRight * 30);
             ticks[2] = ticks[0];
@@ -107,6 +128,7 @@ public class DirectCompetitionTest {
         assertTrue(departed && cornered);
         assertEquals(v.path.heading(PARK), route.heading, 3);
         // 9823aa1, 20 ms simulated samples, wheel powers rounded to 1 ppm.
-        if (v == CompetitionVariant.RED_NORMAL) assertEquals(1604605938L, trace.getValue());
+        if (selection == null) assertEquals(1604605938L, trace.getValue());
+        if (mirror) assertEquals(2268516712L, trace.getValue());
     }
 }

@@ -10,8 +10,13 @@ final class VariantPath {
     final boolean mirror;
     final double startX, startY, p1X, p1Y, p2X, p2Y, parkX, parkY;
     private final double departure, corner;
+    private final int parkMs;
 
     VariantPath(FieldRoute field) {
+        this(field, false);
+    }
+
+    VariantPath(FieldRoute field, boolean competition) {
         this.field = field;
         mirror = field == FieldRoute.X || field == FieldRoute.Y;
         // Keep the first straight parallel to V3 while clearing the start-wall FLOWER.
@@ -23,8 +28,11 @@ final class VariantPath {
         p2X = field.x(32.6338);
         p2Y = field.y(41.4057);
         FieldRoute alliance = field.flipX ? FieldRoute.BOTH : FieldRoute.IDENTITY;
-        parkX = alliance.x(10.9649);
-        parkY = alliance.y(97.3269);
+        parkMs = mirror ? 1080 : competition ? 2200 : PARK.driveMs;
+        // Scale only the V3 straight. Ramp and taper remove 460/2 + 300/4 ms.
+        double fraction = mirror ? 1 : (parkMs - 305.0) / (PARK.driveMs - 305.0);
+        parkX = p2X + fraction * (alliance.x(10.9649) - p2X);
+        parkY = p2Y + fraction * (alliance.y(97.3269) - p2Y);
         departure = reverseHeading(field.heading(REAR_TURN.heading), p2X - p1X, p2Y - p1Y);
         corner = reverseHeading(departure, parkX - p2X, parkY - p2Y);
     }
@@ -52,13 +60,19 @@ final class VariantPath {
     int driveMs(Phase phase) {
         // Initial estimates from measured reverse profiles, see docs/competition-auto-variants.md.
         if (mirror && phase == DRIVE_P2) return 1520;
-        if (mirror && phase == PARK) return 1080;
+        if (phase == PARK) return parkMs;
         return phase.driveMs;
     }
 
     boolean reachesLoadingZone() {
         double wall = field.flipX ? 144 - parkX : parkX;
         double along = field.flipX ? 144 - parkY : parkY;
+        if (!mirror && parkMs != PARK.driveMs) {
+            // Partial overlap: check the rear body midpoint, excluding the camera.
+            double angle = Math.toRadians(PARK.heading);
+            wall -= 6.7911 * Math.cos(angle);
+            along -= 6.7911 * Math.sin(angle);
+        }
         return wall >= 0 && wall <= 11 && along >= 96 && along <= 120;
     }
 }

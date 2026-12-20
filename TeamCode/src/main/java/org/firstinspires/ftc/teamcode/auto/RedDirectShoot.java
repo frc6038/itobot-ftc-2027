@@ -21,18 +21,18 @@ import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystem;
 public class RedDirectShoot extends OpMode {
     private final CompetitionVariant variant;
     private final String label;
+    private final boolean competition;
 
     public RedDirectShoot() {
-        this(CompetitionVariant.RED_NORMAL, "ITOBOT: RED DIRECT SHOOT");
+        variant = CompetitionVariant.RED_NORMAL;
+        label = "ITOBOT: RED DIRECT SHOOT";
+        competition = false;
     }
 
     private RedDirectShoot(CompetitionVariant variant) {
-        this(variant, variant.label);
-    }
-
-    private RedDirectShoot(CompetitionVariant variant, String label) {
         this.variant = variant;
-        this.label = label;
+        label = variant.label;
+        competition = true;
     }
 
     private RevMecanumDriveIO drive;
@@ -77,7 +77,8 @@ public class RedDirectShoot extends OpMode {
 
     @Override public void start() {
         if (terminal) return;
-        run = new Run(variant, drive, shooter, intake, System::nanoTime);
+        run = competition ? new Run(variant, drive, shooter, intake, System::nanoTime)
+                : new Run(drive, shooter, intake, System::nanoTime);
         loop(); // Commit the first shot command in START itself.
     }
 
@@ -139,7 +140,7 @@ public class RedDirectShoot extends OpMode {
         private boolean started;
 
         Run(DriveIO drive, ShooterSubsystem shooter, IntakeSubsystem intake, LongSupplier clock) {
-            this(CompetitionVariant.RED_NORMAL, drive, shooter, intake, clock);
+            this(null, drive, shooter, intake, clock);
         }
 
         Run(CompetitionVariant variant, DriveIO drive, ShooterSubsystem shooter,
@@ -148,7 +149,9 @@ public class RedDirectShoot extends OpMode {
             this.shooter = shooter;
             this.intake = intake;
             this.clock = clock;
-            route = VariantRoute.direct(variant, clock.getAsLong());
+            // The original no-selection constructor is the frozen RED DIRECT SHOOT.
+            route = variant == null ? VariantRoute.fallback(clock.getAsLong())
+                    : VariantRoute.direct(variant, clock.getAsLong());
         }
 
         void stop(String why) {
