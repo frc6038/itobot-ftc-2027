@@ -5,6 +5,9 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import java.util.List;
+import org.firstinspires.ftc.teamcode.drive.DriveIntent;
+import org.firstinspires.ftc.teamcode.drive.MecanumKinematics;
+import org.firstinspires.ftc.teamcode.math.AngleMath;
 import org.firstinspires.ftc.teamcode.config.RobotConfig.Intake;
 import org.firstinspires.ftc.teamcode.control.RevImuHeadingSource;
 import org.firstinspires.ftc.teamcode.drive.RevMecanumDriveIO;
@@ -20,6 +23,7 @@ public final class ShootTaxi extends OpMode {
     private DriveSnapshot snapshot;
     private List<DcMotorEx> motors;
     private Run run;
+    private AutoSession session;
 
     @Override public void init() {
         ShootOnly.zeroMotors(hardwareMap.getAll(DcMotor.class));
@@ -32,7 +36,8 @@ public final class ShootTaxi extends OpMode {
                 intake, io::channelReady, System::nanoTime));
         motors = hardwareMap.getAll(DcMotorEx.class);
         snapshot = new DriveSnapshot(hardwareMap, 3); // FL, FR, RL only
-        telemetry.addLine("FIRES AT START / front against wall / clear rear for reverse at 26 s");
+        session = AutoSession.open(this);
+        telemetry.addLine("FIRES AT START / aim at HIVE / clear chassis LEFT for strafe at 26 s");
     }
 
     private boolean channelsReady() {
@@ -55,20 +60,24 @@ public final class ShootTaxi extends OpMode {
                 if (run.timeAvailable(System.nanoTime())) {
                     int[] ticks = snapshot.read(drive);
                     double yaw = imu.checkedHeadingRadians(System.nanoTime());
-                    boolean ready = channelsReady();
+                    boolean ready = channelsReady() && session.failure == null;
                     WheelSpeeds output = run.step(System.nanoTime(), ticks, yaw, ready);
                     if (run.phase == Phase.TAXI && run.timeAvailable(System.nanoTime())) {
-                        drive.setAutonomousWheelSpeeds(output);
+                        drive.setShootTaxiLeft(output);
+                        session.offer(run.log(System.nanoTime(), output));
                         run.timeAvailable(System.nanoTime());
                     }
                 }
             } catch (RuntimeException e) {
                 run.abort("Hardware I/O " + e);
             } finally {
-                if (run.done()) drive.stop();
+                if (run.done()) {
+                    drive.stop();
+                    session.finish("END " + run.log(System.nanoTime(), WheelSpeeds.STOP));
+                }
             }
         }
-        telemetry.addData("SHOOT TAXI", "%s / %.1f ticks / %s", run.phase, run.motion.position, run.reason);
+        telemetry.addData("SHOOT TAXI", "%s / %s", run.phase, run.reason);
     }
 
     @Override public void stop() {
@@ -76,7 +85,10 @@ public final class ShootTaxi extends OpMode {
             if (drive != null) drive.stop();
         } finally {
             try { if (run != null) run.abort("FTC STOP"); }
-            finally { if (snapshot != null) snapshot.close(); }
+            finally {
+                if (session != null) session.finish("END " + run.log(System.nanoTime(), WheelSpeeds.STOP));
+                if (snapshot != null) snapshot.close();
+            }
         }
     }
 
@@ -85,10 +97,11 @@ public final class ShootTaxi extends OpMode {
     static final class Run {
         private static final long MS = 1_000_000L;
         private static final long TAXI_MS = 26000, STOP_MS = 28500;
-        // Reserve 500 ms for braking and allow at least 1750 ms for powered travel.
-        private static final long POWER_END_MS = STOP_MS - 500, MIN_DRIVE_MS = 1750;
-        static final double TARGET = .270 / DryRoute.measuredScale(SafeCalibration.REPORTED_MM, 387.75);
-        final MotionPrimitive.Straight motion = new MotionPrimitive.Straight(TARGET, .40);
+        private static final long POWER_END_MS = 28000, DURATION_MS = 1200;
+        private final MecanumKinematics mixer = new MecanumKinematics();
+        private final int[] prior = new int[3], delta = new int[3], checkpoint = new int[3];
+        private long last, quiet, departure, check;
+        private double initialYaw = Double.NaN, previousYaw, deviation;
         private final ShootOnly.Run shot;
         private long start;
         Phase phase;
@@ -114,7 +127,7 @@ public final class ShootTaxi extends OpMode {
             if (done() || phase == null) return false;
             long elapsed = (now - start) / MS;
             if (elapsed >= TimedRoute.DEADLINE_MS) abort("Deadline");
-            else if (elapsed >= STOP_MS || (elapsed >= POWER_END_MS && !motion.braking))
+            else if (elapsed >= STOP_MS || (elapsed >= POWER_END_MS && phase == Phase.TAXI))
                 abort("Taxi timeout");
             else if (elapsed >= TAXI_MS && (phase == Phase.SPINUP || phase == Phase.FEED))
                 abort("Scoring overrun");
@@ -127,8 +140,10 @@ public final class ShootTaxi extends OpMode {
                 abort("Motor channel, overcurrent or sensor fault");
                 return WheelSpeeds.STOP;
             }
+            if (Double.isNaN(initialYaw)) initialYaw = yaw;
+            deviation = AngleMath.normalizeRadians(yaw - initialYaw);
             if (phase == Phase.SPINUP || phase == Phase.FEED) {
-                if (shot.scoringPhase() == null) shot.startTaxi();
+                if (shot.scoringPhase() == null) shot.start();
                 else shot.step();
                 switch (shot.scoringPhase()) {
                     case ABORT: abort(shot.status); break;
@@ -139,21 +154,65 @@ public final class ShootTaxi extends OpMode {
                 return WheelSpeeds.STOP;
             }
             long elapsed = (now - start) / MS;
-            // Qualify rest before departure. Straight accumulates travel only after the request.
             if (elapsed < TAXI_MS - 500) return WheelSpeeds.STOP;
-            if (phase == Phase.WAIT && elapsed >= TAXI_MS) {
-                if (POWER_END_MS - elapsed < MIN_DRIVE_MS || !motion.ready) {
-                    abort("Late or unsettled start");
-                    return WheelSpeeds.STOP;
+            if (phase == Phase.WAIT && POWER_END_MS - elapsed < DURATION_MS)
+                return fault("Late or unsettled start");
+            if (Math.abs(deviation) > Math.toRadians(10)) return fault("Heading limit");
+            if (last == 0) {
+                quiet = now;
+            } else {
+                double dt = (now - last) * 1e-9;
+                double dh = Math.abs(AngleMath.normalizeRadians(yaw - previousYaw));
+                if (dt <= 0 || dt > .1 || dh > 5 * dt + .015) return fault("Loop gap or IMU jump");
+                if (dh > .002) quiet = now;
+                for (int i = 0; i < 3; i++) {
+                    int change = ticks[i] - prior[i];
+                    if (Math.abs((long)change) > 2800 * dt + 2) return fault("Encoder jump " + i);
+                    if (change != 0) quiet = now;
+                    if (phase == Phase.TAXI) delta[i] += change;
                 }
+            }
+            last = now;
+            previousYaw = yaw;
+            System.arraycopy(ticks, 0, prior, 0, 3);
+            if (elapsed < TAXI_MS) return WheelSpeeds.STOP;
+            if (phase == Phase.WAIT) {
+                if (now - quiet < 250 * MS)
+                    return fault("Late or unsettled start");
                 phase = Phase.TAXI;
+                departure = check = now;
             }
-            WheelSpeeds output = motion.step(now, ticks, yaw, phase == Phase.TAXI ? -1 : 0);
-            if (motion.done) {
-                if (motion.settled) phase = Phase.COMPLETE;
-                else abort(motion.state);
+            long age = now - departure;
+            // FL runs negative, FR and RL positive. RR has no working encoder.
+            boolean due = now - check >= (check == departure ? 350 : 200) * MS;
+            for (int i = 0; i < 3; i++) {
+                int progress = (i == 0 ? -1 : 1) * (delta[i] - checkpoint[i]);
+                if (progress < -5) return fault("Reversed encoder " + i);
+                if (due && progress < 3) return fault("Stall " + i);
+                if (due) checkpoint[i] = delta[i];
             }
-            return output;
+            if (due) check = now;
+            if (age >= DURATION_MS * MS) {
+                phase = Phase.COMPLETE;
+                reason = "Timed strafe complete";
+                return WheelSpeeds.STOP;
+            }
+            double power = Math.min(.30, 2.2 * age * 1e-9);
+            double limit = Math.min(.10, power / 3);
+            double trim = Math.max(-limit, Math.min(limit, .7 * deviation));
+            return mixer.toWheelSpeeds(new DriveIntent(-power, 0, trim));
+        }
+
+        private WheelSpeeds fault(String why) {
+            abort(why);
+            return WheelSpeeds.STOP;
+        }
+
+        String log(long now, WheelSpeeds w) {
+            return "phase=" + phase + " moveMs=" + (departure == 0 ? 0 : (now - departure) / MS)
+                    + " deltaFL_FR_RL=" + java.util.Arrays.toString(delta)
+                    + " powerFL_FR_RL_RR=" + w.frontLeft + "," + w.frontRight + "," + w.rearLeft + "," + w.rearRight
+                    + " headingErrorDeg=" + Math.toDegrees(deviation) + " reason=" + reason;
         }
     }
 }

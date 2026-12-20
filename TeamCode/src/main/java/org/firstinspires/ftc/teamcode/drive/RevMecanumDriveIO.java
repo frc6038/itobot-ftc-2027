@@ -118,6 +118,26 @@ public final class RevMecanumDriveIO implements DriveIO {
         }
     }
 
+    // Only a left translation with a small heading trim. Other autos still use AutoDrive.check.
+    public static void checkShootTaxiLeft(WheelSpeeds w) {
+        double left = (w.frontRight + w.rearLeft) / 2;
+        double trim = (w.rearLeft - w.frontRight) / 2;
+        if (!(w.frontLeft == -w.frontRight && w.rearRight == -w.rearLeft
+                && left >= 0 && left <= .300001 && Math.abs(trim) <= .100001
+                && Math.abs(trim) <= left && Math.max(w.frontRight, w.rearLeft) <= .40))
+            throw new IllegalArgumentException("Invalid SHOOT TAXI left demand");
+    }
+
+    public void setShootTaxiLeft(WheelSpeeds w) {
+        try {
+            checkShootTaxiLeft(w);
+            apply(w, true);
+        } catch (RuntimeException e) {
+            stop();
+            throw e;
+        }
+    }
+
     private void apply(WheelSpeeds wheelSpeeds, boolean autonomous) {
         limited = frontUnknown = false;
         if (!Double.isFinite(wheelSpeeds.frontLeft + wheelSpeeds.frontRight

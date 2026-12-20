@@ -54,7 +54,7 @@ public final class ShootOnly extends OpMode {
         private final BooleanSupplier intakeReady;
         private final LongSupplier clock;
         private long start, since;
-        private boolean started, terminal, completed, taxi;
+        private boolean started, terminal, completed;
         private TimedRoute.Phase phase;
         String status = "Ready";
 
@@ -70,14 +70,10 @@ public final class ShootOnly extends OpMode {
             return completed ? TimedRoute.Phase.COMPLETE : TimedRoute.Phase.ABORT;
         }
 
-        void start() { start(false); }
-        void startTaxi() { start(true); }
-
-        private void start(boolean taxi) {
+        void start() {
             if (started || terminal) return;
             started = true;
             start = clock.getAsLong();
-            this.taxi = taxi;
             step();
         }
 
@@ -99,9 +95,8 @@ public final class ShootOnly extends OpMode {
                 }
                 if (!intakeReady.getAsBoolean()) { stop("Intake channel fault"); return; }
                 if (expired(clock.getAsLong())) return;
-                if (phase != null) shooter.update();
-                else if (taxi) shooter.startShootTaxi();
-                else shooter.startRedDirectShoot();
+                if (phase == null) shooter.startRedDirectShoot();
+                else shooter.update();
                 if (!shooter.bothCommanded() || !shooter.gate.fault.isEmpty()) {
                     stop("Shooter fault " + shooter.gate.fault);
                     return;
