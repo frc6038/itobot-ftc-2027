@@ -43,7 +43,7 @@ public class ShootTaxiTest {
             at(t);
             if (t < 9000) {
                 assertEquals(t < 3000 ? SPINUP : FEED, run.phase);
-                rig.assertShooterPower(.90);
+                rig.assertShooterPower(.95);
                 rig.assertFeed(t >= 3000);
                 assertEquals(t < 3000 ? 0 : 1, intake.getCommandedPower(), 0);
             } else assertEquals(WAIT, run.phase);

@@ -128,7 +128,7 @@ public final class ShootTaxi extends OpMode {
                 return WheelSpeeds.STOP;
             }
             if (phase == Phase.SPINUP || phase == Phase.FEED) {
-                if (shot.scoringPhase() == null) shot.start();
+                if (shot.scoringPhase() == null) shot.startTaxi();
                 else shot.step();
                 switch (shot.scoringPhase()) {
                     case ABORT: abort(shot.status); break;
