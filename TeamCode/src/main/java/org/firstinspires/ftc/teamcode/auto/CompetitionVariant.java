@@ -9,22 +9,27 @@ enum CompetitionVariant {
     BLUE_PARK(BOTH, false), BLUE_PARK_MIRROR(X, false);
 
     final FieldRoute field;
+    final VariantPath path;
     final boolean scoring;
     final String alliance, side, target, label;
 
     CompetitionVariant(FieldRoute field, boolean scoring) {
         this.field = field;
+        path = new VariantPath(field);
         this.scoring = scoring;
         alliance = field.flipX ? "BLUE" : "RED";
         side = field.flipY ? "SCORING" : "AUDIENCE";
-        // Only the near CELL is a candidate. Streaming, roll and freshness are checked by VisionIO.
-        target = scoring ? alliance + " " + side : "NONE";
+        // Fig. 10-2. Only the normal approach faces the staged upward CELL.
+        target = scoring && !path.mirror ? alliance + " " + side : "NONE";
         label = "ITOBOT: " + name().replace('_', ' ');
     }
 
     boolean enabled() {
-        // Fig. 10-2. The other two approaches also terminate near a FLOWER.
-        return field.reachesLoadingZone()
-                && (!scoring || target.equals("RED AUDIENCE") || target.equals("BLUE SCORING"));
+        return path.reachesLoadingZone() && !(scoring && path.mirror);
+    }
+
+    String blockReason() {
+        return !path.reachesLoadingZone() ? "Outside loading zone"
+                : "Near CELL inactive - select " + alliance + " PARK MIRROR";
     }
 }

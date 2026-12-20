@@ -165,11 +165,15 @@ abstract class BaseTeleOp extends OpMode {
         boolean still = request && aiming && shotLock != null && shooter.readyToFeed()
                 && drive.stationaryCommand() && !gamepad1.a && wheels.wheelsStopped()
                 && heading.settledForShot();
-        boolean feeding = profile == TeleOpProfile.LEGACY_POWER
-                ? shooter.feed(request)
-                : commandFeeder(shooter, request, assisted, shotLock, target, still, System.nanoTime());
+        boolean feeding;
+        if (profile == TeleOpProfile.LEGACY_POWER) {
+            feeding = commandLegacy(shooter, intakeFault ? null : intake, intakeOnly, request, gamepad1.dpad_down);
+        } else {
+            feeding = commandFeeder(shooter, request, assisted, shotLock, target, still, System.nanoTime());
+            if (intake != null && !intakeFault)
+                commandIntake(intake, profile, intakeOnly, intakeAndFeed, feeding);
+        }
         if (intake != null && !intakeFault) {
-            commandIntake(intake, profile, intakeOnly, intakeAndFeed, feeding);
             telemetry.addData("Intake commanded power", "%.2f", intake.getCommandedPower());
         }
         telemetry.addData("RT mode / feeding", "%s / %b", assisted ? "Assisted" : "Manual", feeding);
@@ -225,6 +229,17 @@ abstract class BaseTeleOp extends OpMode {
                 && lt >= 0 && lt <= RobotConfig.Intake.TRIGGER_DEADBAND;
     }
 
+    static boolean commandLegacy(ShooterSubsystem shooter, IntakeSubsystem intake,
+                                 boolean intakeOnly, boolean request, boolean reverse) {
+        // Commit feeder OFF before changing the intake direction.
+        boolean feeding = shooter.feed(request && !reverse && intake != null);
+        if (intake != null) {
+            if (reverse) intake.update(0.0, 1.0);
+            else commandIntake(intake, TeleOpProfile.LEGACY_POWER, intakeOnly, request, feeding);
+        }
+        return feeding;
+    }
+
     static void commandIntake(IntakeSubsystem intake, TeleOpProfile profile, boolean intakeOnly,
                               boolean rt, boolean feeding) {
         boolean rtIntake = profile.shooterEnabled() ? feeding : rt;
@@ -244,6 +259,8 @@ abstract class BaseTeleOp extends OpMode {
 
     private void showProfileTelemetry() {
         telemetry.addData("TeleOp profile", profile);
+        if (profile == TeleOpProfile.LEGACY_POWER)
+            telemetry.addLine("Hold D-pad DOWN to reverse intake (feeder off)");
         telemetry.addData("Lift", liftStatus);
         if (lift != null) {
             telemetry.addLine("Release X/Y at START | X UP / Y DOWN");

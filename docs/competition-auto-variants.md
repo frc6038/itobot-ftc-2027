@@ -8,10 +8,12 @@ Operatörün fiziksel olarak doğruladığı sürüm `4b9a3c60019730315ee8001c2c
 |---|---|---|---|---|---|
 | ITOBOT: RED NORMAL | ITOBOT: RED PARK | Seyirci | IDENTITY | RED AUDIENCE 34–37 | Saha testi |
 | ITOBOT: BLUE NORMAL | ITOBOT: BLUE PARK | Skor masası | BOTH | BLUE SCORING 42–45 | Saha testi |
-| ITOBOT: RED MIRROR | ITOBOT: RED PARK MIRROR | Skor masası | Y | RED SCORING 30–33 | Kilitli |
-| ITOBOT: BLUE MIRROR | ITOBOT: BLUE PARK MIRROR | Seyirci | X | BLUE AUDIENCE 38–41 | Kilitli |
+| — | ITOBOT: RED PARK MIRROR | Skor masası | Y + başlangıç ofseti | Yok | Saha testi |
+| — | ITOBOT: BLUE PARK MIRROR | Seyirci | X + başlangıç ofseti | Yok | Saha testi |
+| ITOBOT: RED MIRROR | — | Skor masası | Y + başlangıç ofseti | Yok | Atış kilitli |
+| ITOBOT: BLUE MIRROR | — | Seyirci | X + başlangıç ofseti | Yok | Atış kilitli |
 
-Kilitli dört seçenek INIT'te sebebi bildirir. START motor çalıştırmaz. Yükleme bölgesine ulaşan, FLOWER'dan kaçınan farklı bir güzergâh gerekecek. Denenmemiş kestirme eklenmedi.
+Kilitli seçenekler INIT'te gerekçeyi ve ilgili PARK MIRROR adını bildirir. START hareket başlatmaz. Park için doğrudan PARK MIRROR seçin.
 
 **Diğer ITOBOT otonomları** — TIMED AUTO, SAFE AUTO ve Auto Competition kırmızı rota kullanır. Auto Preload sabit kırmızı atıştır. Flower Maneuver Test yerel manevra içindir. Competition Path Dry Run kırmızı rota kullanır. Vision Cross Test ve kuru koşudaki küme seçimi geometriyi yansıtmaz. Navigation Path Test, Straight Tick Test ve Motion Sequence Test hareket tanılarıdır. Bu grupta ayrı kayıtlı aynalı saha rotası yoktur. Deneysel seçeneklerin mevcut kilitleri korunur.
 
@@ -19,16 +21,33 @@ Kilitli dört seçenek INIT'te sebebi bildirir. START motor çalıştırmaz. Yü
 
 [Resmî saha, şekil 9-2, 9-8, 9-12 ve 9-17](https://ftc-resources.firstinspires.org/ftc/game/manual-09) ile depodaki Route, TimedRoute ve docs/HARDWARE.md karşılaştırıldı. Nominal 144 × 144 inç planda orijin kırmızı seyirci köşesi, +X maviye, +Y skor masasına, açı +X'ten saat yönünün tersine. Bu eşleştirme kırmızı başlangıç, P1 atış doğrultusu ve kırmızı park konumuyla tutarlı. V3 mutlak konum ölçmez.
 
-Her satır yukarıdaki iki seçenek için ortaktır. Üçlüler (x, y, yol açısı °). P2 ve PARK geri sürülür. Son üç sütun kesintisiz şasi hedefleridir.
+NORMAL ve PARK aynı izi izler. Son iki satır yalnız PARK MIRROR içindir. Üçlüler (x, y, yol açısı °). P2 ve PARK geri sürülür. Son üç sütun kesintisiz şasi hedefleridir.
 
 | Dönüşüm | START | P1 | P2 | PARK | Arka dönüş | DEPART / P2 | CORNER / PARK |
 |---|---|---|---|---|---:|---:|---:|
 | IDENTITY | 58.924, 7.7911, 90 | 58.7151, 29.1077, 90.5613 | 32.6338, 41.4057, 154.755 | 10.9649, 97.3269, 111.1808 | 270.5613 | 334.755 | 291.1808 |
 | BOTH | 85.076, 136.2089, 270 | 85.2849, 114.8923, 270.5613 | 111.3662, 102.5943, 334.755 | 133.0351, 46.6731, 291.1808 | 450.5613 | 514.755 | 471.1808 |
-| Y | 58.924, 136.2089, −90 | 58.7151, 114.8923, −90.5613 | 32.6338, 102.5943, −154.755 | 10.9649, 46.6731, −111.1808 | −270.5613 | −334.755 | −291.1808 |
-| X | 85.076, 7.7911, 90 | 85.2849, 29.1077, 89.4387 | 111.3662, 41.4057, 25.245 | 133.0351, 97.3269, 68.8192 | −90.5613 | −154.755 | −111.1808 |
+| RED PARK MIRROR | 60, 136.2089, −90 | 59.7911, 114.8923, −90.5613 | 32.6338, 102.5943, −155.636926 | 10.9649, 97.3269, −166.337215 | −270.5613 | −335.636926 | −346.337215 |
+| BLUE PARK MIRROR | 84, 7.7911, 90 | 84.2089, 29.1077, 89.4387 | 111.3662, 41.4057, 24.363074 | 133.0351, 46.6731, 13.662785 | −90.5613 | −155.636926 | −166.337215 |
 
-270.5613° ile −89.4387° aynı yönü gösterir. X için (144−x, y, 180−θ), Y için (x, 144−y, −θ), BOTH için (144−x, 144−y, θ+180). Tek yansımada dönüş işareti tersine döner. İleri ve geri sürüş işaretleri, motor yönleri, gerçek IMU ve kamera ölçümleri korunur.
+270.5613° ile −89.4387° aynı yönü gösterir. X için (144−x, y, 180−θ), Y için (x, 144−y, −θ), BOTH için (144−x, 144−y, θ+180). NORMAL dönüşümleri ve V3 hareket profili korunur.
+
+### PARK MIRROR yerleşimi ve süre tahmini
+
+Önerilen x=58.924 ve x=85.076 başlangıçlarında 16 inç genişlik varsayımıyla FLOWER kutusuna 0.076 inç taşma var. START ve P1 aynı yönde 1.076 inç merkeze kaydırıldı. İlk doğru, başlık ve güç profili korundu. P2 önerildiği gibi kaldı. Parkı ittifak belirler. P2 ve PARK için şasi açısı atan2(−Δy, −Δx) ile bulunur ve önceki kesintisiz açıya en yakın değer seçilir. Arka dönüş −180°, çıkış −65.075626°, köşe −10.700289° olur. Üçü de saat yönündedir. Çıkış ve köşe freninden sonra 5° üstü hata sürüşü keser. V3'ün 18° eşiği bu küçük köşenin tamamen kaçırılmasını yakalamaz.
+
+| Faz | Güç | Hareket üst sınırı (ms) | Fren (ms) |
+|---|---:|---:|---:|
+| DRIVE_P1 | +0.64 | 1170 | 450 |
+| REAR_TURN | −0.58 | 6000 | 300 |
+| DEPART | −0.60 | 3100 | 300 |
+| DRIVE_P2 | −0.63 | 1520 | 450 |
+| CORNER | −0.60 | 2700 | 300 |
+| PARK | −0.60 | 1080 | 450 |
+
+[V3 ölçüm kaydı A](timed-auto.md) geri sürüşlerde 1393 ms / 987.5 tik ve 2244 ms / 2054.75 tik veriyor. 387.75 tik / 0.265 m ile 0.757227 m ve 0.566418 m hedefleri yaklaşık 1108 ve 829 tiktir. 460 ms doğrusal kalkış ile son 300 ms yarı güce iniş tam güç eşdeğerinden 230 + 75 = 305 ms götürür. Aynı rampayı varsayarak ilk tahmin 305 + (ölçülen ms − 305) × hedef tik / ölçülen tik olur. Yaklaşık 1526 ve 1087 ms sonuçları 20 ms adımına yuvarlandı. V3 nominal mesafe ve süre oranları aynı yöntemle 1520 ve 1084 ms veriyor. Gerçek fren kayması, batarya, yük ve geçmiş güç farkı ölçülmeli. Bu süreler fiziksel kalibrasyon bekliyor.
+
+Frenler dahil nominal üst sınır 17820 ms, 29000 ms içinde kalan pay 11180 ms. Döngü ve I/O gecikmeleri payı azaltır. MIRROR P1'deki yakın kırmızı SCORING (30–33) ve mavi AUDIENCE (38–41) hücreleri başlangıçta aşağıdadır. Karşı yüzdeki açık hücreye bu noktadan engelsiz, doğrulanmış bir atış hattı yoktur. Yeni yaklaşma olmadan bile 2200 ms AIM ve 9000 ms atış eklenirse üst sınır 29020 ms olur. Ayrı yaklaşma ve tam atış için süre güvencesi yoktur. MIRROR atışları kapalı tutulur.
 
 ## Saha ve görüş
 
@@ -38,9 +57,15 @@ Her satır yukarıdaki iki seçenek için ortaktır. Üçlüler (x, y, yol açı
 
 [Kurallar G304, G402 ve G417](https://ftc-resources.firstinspires.org/ftc/game/manual-11) kapsamında kurulumda robot kendi yarısında, duvara temas eder, yükleme bölgesi ve FLOWER hacmi dışında kalır. Dört ön yük temasını, başlangıç sınırlarını ve hareketsizliği fiziksel olarak kontrol edin. Rakibi engellemeyin. PARK için kendi yükleme bölgesiyle en az kısmi örtüşme gerekir.
 
-FieldEnvelopeTest her doğru ve pivotta 1001 örnek kullanır. Varsayımsal merkezli gövde 15.5822 × 16 inçtir. Uzunluk başlangıç duvar mesafesinin iki katı, genişlik örnek değerdir. Çerçeve için ortada 49.46 × 38.95, FLOWER için duvarlarda yaklaşık 6 × 6 kutular kullanılır. Kırmızı park kutusu x=0–11, y=96–120, mavi karşılığı x=133–144, y=24–48 alınır. Dört iz de bu modelde duvarları, orta çizgiyi ve merkezi çerçeveyi geçmedi. IDENTITY ve BOTH kendi park kutusuyla örtüştü. X ve Y parkı kaçırdı ve FLOWER kutusuyla kesişti.
+FieldEnvelopeTest her doğru ve pivotta 1001 örnek kullanır. [Kurulum rehberindeki FLOWER konumları](https://ftc-resources.firstinspires.org/ftc/field/eventfieldguide) için duvarlarda yaklaşık 6 × 6 inç kutular, merkezde 49.46 × 38.95 inç çerçeve alınır. Kırmızı park x=0–11, y=96–120, mavi park x=133–144, y=24–48 kabul edilir.
 
-**Fiziksel kabul** — Gerçek dış sınırları ve dönme merkezini ölçün. Kamera ve çıkıntıları, bantları, saha toleransını, diğer robotları, fren kaymasını ve batarya etkisini kontrol edin. Arka engel algılama yok. Boş sahada önce PARK ve STOP, sonra normal rotalarda doğru küme, roll, atış menzili, dört ön yükün çıkışı ve son park örtüşmesini kaydedin. Zamanlı sürüşte nominal park merkezinin yan duvara uzaklığı 10.9649 inçtir. Örnek gövdeyle bile son duvar payı yaklaşık 0.7 inçtir. Simülasyon güvenlik veya puan garantisi vermez.
+**Modelin sınırları** — Tam 15.5822 × 16 inç dikdörtgen ve ayrıca 14.5822 × 16 inç gövdenin arkasına ortalanmış 3 × 1 inç kamera varsayımı taranır. Dört nominal iz de duvarları ve orta çizgiyi aşmadı, FLOWER ve çerçeveyle çakışmadı, kendi park bölgesine girdi. MIRROR başlangıç FLOWER yan payı 1 inç, P1 dönüşünde orta çizgi payı yaklaşık 1.04 inç, son duvar payı yaklaşık 1.50 inçtir. NORMAL son duvar payı yaklaşık 0.69 inçtir.
+
+**Fiziksel kabul** — Sürüşten önce pivot merkezine göre gerçek ön, arka ve yan sınırlar ile kamera gövdesi, kablolar, lift ve diğer çıkıntılar ölçülmeli. Depoda mutlak ölçüler yok. Kamera için belgelenen 12 cm eski montaja göre değişimdir. Arkaya erişim 7.7911 inçi aşarsa başlangıç duvarla çakışır. 8 inçlik olumsuz örnek testte bunu gösterir. Duvar temasını ve gerçek ölçüleri doğrulamadan çalıştırmayın. Arka engel algılama yok. Boş sahada STOP, iki yönde ayrı ayrı dönüşler, P2, kısa geri sürüş, batarya ve yük etkisi, fren mesafesi, son park örtüşmesi ve diğer robotlarla açıklık kontrol edilmeli.
+
+## SON SON SON TELEOP
+
+Yalnız LEGACY_POWER profilinde gamepad1 D-pad DOWN basılıyken önce feeder kesilir ve intake −0.25 çalışır. LT ve RT birlikte basılsa bile geri komut önceliklidir. Bırakınca tetikler tekrar değerlendirilir. LT yalnız intake, RT hazır olduğunda intake ve feeder, LT+RT birlikte kapalı. Atıcılar normal çalışmada %95 açık çevrimde kalır. X/Y lift yukarı/aşağı, A yön sıfırlama, B yön tutma, LB nişan, RB hassas sürüş. Intake kanal ve aşırı akım kilidi, STOP ve Main/Test kontrolleri korunur.
 
 ## Geri dönüş
 

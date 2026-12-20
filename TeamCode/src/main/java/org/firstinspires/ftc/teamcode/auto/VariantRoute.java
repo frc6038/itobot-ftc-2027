@@ -38,7 +38,7 @@ final class VariantRoute {
         this.variant = variant;
         start = since = now;
         heading = phaseHeading = variant.field.heading(90);
-        if (!variant.enabled()) abort("Blocked: FLOWER / wrong park zone");
+        if (!variant.enabled()) abort(variant.blockReason());
     }
 
     long elapsed(long now) { return (now - start) / MS; }
@@ -88,18 +88,21 @@ final class VariantRoute {
 
     private void move(long now, long age) {
         boolean turn = phase.turn();
-        double error = variant.field.heading(phase.heading) - heading;
-        double sign = Math.signum(variant.field.power(phase));
+        VariantPath path = variant.path;
+        double error = path.heading(phase) - heading;
+        double sign = Math.signum(path.power(phase));
+        int driveMs = path.driveMs(phase);
         if (now < since) return;
         if (turn && sign * (heading - phaseHeading) < -6) { abort("Wrong turn direction"); return; }
         if (!turn && Math.abs(error) > 18) { abort("Unsafe line heading"); return; }
-        if (brakeAt == 0 && (age >= phase.driveMs || turn && sign * error <= 2.5))
+        if (brakeAt == 0 && (age >= driveMs || turn && sign * error <= 2.5))
             brakeAt = now;
         if (brakeAt != 0) {
             wheels = WheelSpeeds.STOP;
             if (now - brakeAt < (turn ? TURN_BRAKE_MS : LINE_BRAKE_MS) * MS) return;
-            // Gross heading fault only. No trim, retry or encoder settling test.
-            if (Math.abs(error) > 18) { abort("Unsafe turn heading"); return; }
+            // The short mirror corner is smaller than V3's 18-degree gross fault limit.
+            double limit = path.mirror && (phase == DEPART || phase == CORNER) ? 5 : 18;
+            if (Math.abs(error) > limit) { abort("Unsafe turn heading"); return; }
             switch (phase) {
                 case DRIVE_P1: enter(REAR_TURN, now); break;
                 case REAR_TURN:
@@ -118,7 +121,7 @@ final class VariantRoute {
             wheels = AutoDrive.mix(0, -sign * Math.min(cap, age * .001));
         } else {
             double ramp = Math.min(1, age / 460.0);
-            double taper = Math.min(1, .5 + (phase.driveMs - age) / 600.0);
+            double taper = Math.min(1, .5 + (driveMs - age) / 600.0);
             double power = Math.abs(phase.power) * Math.min(ramp, taper);
             double steer = Math.copySign(Math.min(.05, Math.abs(error) * .012), error);
             steer = Math.copySign(Math.min(Math.abs(steer), power / 3), steer);

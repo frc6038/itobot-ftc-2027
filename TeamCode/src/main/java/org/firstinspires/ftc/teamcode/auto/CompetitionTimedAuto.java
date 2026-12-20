@@ -38,16 +38,18 @@ public abstract class CompetitionTimedAuto extends OpMode {
         telemetry.addData("Alliance", variant.alliance);
         FieldRoute field = variant.field;
         telemetry.addData("Start", "%s (%.3f, %.4f) %.0f deg", variant.side,
-                field.x(58.924), field.y(7.7911), field.heading(90));
+                variant.path.startX, variant.path.startY, field.heading(90));
         telemetry.addData("Transform", field);
         telemetry.addData("Target", variant.target);
         telemetry.addData("Mode", variant.scoring ? "SCORING" : "PARK ONLY");
         telemetry.addData("Source", BuildConfig.SOURCE_REVISION);
         if (!variant.enabled()) {
-            finish("BLOCKED - FLOWER / outside loading zone");
+            finish("BLOCKED - " + variant.blockReason());
             return;
         }
         telemetry.addLine("FIELD TEST - physical acceptance pending");
+        if (variant.path.mirror)
+            telemetry.addLine("Check rear camera, start FLOWER and wall clearance");
         session = AutoSession.open(this);
         try {
             drive = new RevMecanumDriveIO(hardwareMap);
@@ -220,7 +222,7 @@ public abstract class CompetitionTimedAuto extends OpMode {
         public RedPark() { super(CompetitionVariant.RED_PARK); }
     }
 
-    @Autonomous(name = "ITOBOT: RED PARK MIRROR", group = "Blocked")
+    @Autonomous(name = "ITOBOT: RED PARK MIRROR", group = "Field Test")
     public static final class RedParkMirror extends CompetitionTimedAuto {
         public RedParkMirror() { super(CompetitionVariant.RED_PARK_MIRROR); }
     }
@@ -230,7 +232,7 @@ public abstract class CompetitionTimedAuto extends OpMode {
         public BluePark() { super(CompetitionVariant.BLUE_PARK); }
     }
 
-    @Autonomous(name = "ITOBOT: BLUE PARK MIRROR", group = "Blocked")
+    @Autonomous(name = "ITOBOT: BLUE PARK MIRROR", group = "Field Test")
     public static final class BlueParkMirror extends CompetitionTimedAuto {
         public BlueParkMirror() { super(CompetitionVariant.BLUE_PARK_MIRROR); }
     }

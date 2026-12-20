@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.opmode;
 import static org.junit.Assert.*;
 
 import org.firstinspires.ftc.teamcode.auto.ShotLock;
+import org.firstinspires.ftc.teamcode.config.RobotConfig.Intake;
 import org.firstinspires.ftc.teamcode.mechanisms.intake.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystemTest.Rig;
 import org.firstinspires.ftc.teamcode.vision.TargetObservation;
@@ -44,6 +45,61 @@ public class TeleOpFeederTest {
     @Test public void legacyDriverStationNameIsExact() {
         assertEquals("SON SON SON TELEOP", LegacyPowerTeleOp.class.getAnnotation(
                 com.qualcomm.robotcore.eventloop.opmode.TeleOp.class).name());
+    }
+
+    @Test public void heldLegacyReverseCutsFeederBeforeIntakeAndReleaseRestoresTriggers() {
+        rig.shooter.startLegacyTeleOp();
+        rig.sample(2500, 0);
+        IntakeSubsystem realPowers = new IntakeSubsystem(power -> {
+            if (power < 0) rig.assertFeed(false);
+            intakePower = power;
+        }, Intake.INTAKE_POWER, Intake.OUTTAKE_POWER, Intake.TRIGGER_DEADBAND);
+
+        for (int lt : new int[]{0, 1}) {
+            for (int rt : new int[]{0, 1}) {
+                boolean intakeOnly = lt == 1 && rt == 0;
+                boolean request = BaseTeleOp.rtOnly(lt, rt);
+                assertTrue(BaseTeleOp.commandLegacy(rig.shooter, realPowers, false, true, false));
+                rig.assertFeed(true);
+                for (int loop = 0; loop < 3; loop++) {
+                    assertFalse(BaseTeleOp.commandLegacy(rig.shooter, realPowers, intakeOnly, request, true));
+                    rig.assertFeed(false);
+                    assertEquals(-.25, intakePower, 0);
+                    assertTrue(rig.shooter.autoStatus().contains("shooterLeft=0.95 shooterRight=0.95"));
+                }
+                assertEquals(request, BaseTeleOp.commandLegacy(
+                        rig.shooter, realPowers, intakeOnly, request, false));
+                rig.assertFeed(request);
+                assertEquals(intakeOnly || request ? 1 : 0, intakePower, 0);
+            }
+        }
+    }
+
+    @Test public void faultedIntakeCannotRestartDuringLegacyReverse() {
+        rig.shooter.startLegacyTeleOp();
+        rig.sample(2500, 0);
+        BaseTeleOp.commandLegacy(rig.shooter, intake, false, true, true);
+        assertTrue(intakePower < 0);
+        rig.shooter.stop();
+        intake.stop();
+        // Same inhibited channel passed by activeLoop after channelReady() fails.
+        for (boolean down : new boolean[]{true, false}) {
+            assertFalse(BaseTeleOp.commandLegacy(rig.shooter, null, true, true, down));
+            rig.assertStopped();
+            rig.assertFeed(false);
+            assertEquals(0, intakePower, 0);
+        }
+    }
+
+    @Test public void mainAndTestKeepExistingIntakeRules() {
+        for (TeleOpProfile profile : new TeleOpProfile[]{TeleOpProfile.COMPETITION, TeleOpProfile.TEST}) {
+            BaseTeleOp.commandIntake(intake, profile, true, false, false);
+            assertEquals(1, intakePower, 0);
+            BaseTeleOp.commandIntake(intake, profile, false, true, false);
+            assertEquals(profile == TeleOpProfile.TEST ? 1 : 0, intakePower, 0);
+            BaseTeleOp.commandIntake(intake, profile, false, false, false);
+            assertEquals(0, intakePower, 0);
+        }
     }
 
     @Test public void timedMainRtNeedsNoCameraAndReleaseKeepsBothShootersRunning() {

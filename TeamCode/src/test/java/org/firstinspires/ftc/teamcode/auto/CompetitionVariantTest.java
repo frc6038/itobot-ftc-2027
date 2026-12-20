@@ -42,13 +42,13 @@ public class CompetitionVariantTest {
         assertEquals(8, names.size());
         for (CompetitionVariant v : CompetitionVariant.values()) {
             assertTrue(names.contains(v.label));
-            assertEquals(!v.name().contains("MIRROR"), v.enabled());
+            assertEquals(v != RED_MIRROR && v != BLUE_MIRROR, v.enabled());
             assertEquals(!v.name().contains("PARK"), v.scoring);
         }
         assertEquals("RED AUDIENCE", RED_NORMAL.target);
         assertEquals("BLUE SCORING", BLUE_NORMAL.target);
-        assertEquals("RED SCORING", RED_MIRROR.target);
-        assertEquals("BLUE AUDIENCE", BLUE_MIRROR.target);
+        assertEquals("NONE", RED_MIRROR.target);
+        assertEquals("NONE", BLUE_MIRROR.target);
     }
 
     @Test public void geometryAndContinuousDrive() {
@@ -145,7 +145,7 @@ public class CompetitionVariantTest {
         }
     }
 
-    @Test public void noHardwareParkAndBlockedMirrors() {
+    @Test public void noHardwareParkAndBlockedMirrorScoring() {
         for (CompetitionVariant v : CompetitionVariant.values()) {
             if (v.enabled() && v.scoring) continue;
             CompetitionTimedAuto.Scoring io = new CompetitionTimedAuto.Scoring();
@@ -172,17 +172,93 @@ public class CompetitionVariantTest {
         }
     }
 
-    @Test public void stopAndDeadlineLatch() {
-        for (boolean stop : new boolean[]{false, true}) {
-            Run run = new Run(BLUE_PARK);
-            run.step(null, 0);
-            assertTrue(run.r.wheels.frontLeft > 0);
-            if (stop) run.r.abort("FTC STOP");
-            else run.r.step(30000 * MS, run.ticks, run.yaw, TargetObservation.NONE);
-            run.step(null, 0);
-            assertEquals(stop ? "FTC STOP" : "Deadline", run.r.reason);
-            assertEquals(ABORT, run.r.phase);
-            assertSame(WheelSpeeds.STOP, run.r.wheels);
+    @Test public void correctedMirrorGeometryAndBudget() {
+        for (CompetitionVariant v : new CompetitionVariant[]{RED_PARK_MIRROR, BLUE_PARK_MIRROR}) {
+            VariantPath path = v.path;
+            boolean blue = v == BLUE_PARK_MIRROR;
+            assertEquals(blue ? 84 : 60, path.startX, EPS);
+            assertEquals(blue ? 7.7911 : 136.2089, path.startY, EPS);
+            assertEquals(blue ? 84.2089 : 59.7911, path.p1X, EPS);
+            assertEquals(blue ? 29.1077 : 114.8923, path.p1Y, EPS);
+            assertEquals(blue ? 111.3662 : 32.6338, path.p2X, EPS);
+            assertEquals(blue ? 41.4057 : 102.5943, path.p2Y, EPS);
+            assertEquals(blue ? 133.0351 : 10.9649, path.parkX, EPS);
+            assertEquals(blue ? 46.6731 : 97.3269, path.parkY, EPS);
+            assertEquals(.56641814, Math.hypot(path.parkX-path.p2X, path.parkY-path.p2Y)*.0254, 1e-8);
+            assertEquals(blue ? -155.636926 : -335.636926, path.heading(DEPART), 1e-6);
+            assertEquals(path.heading(DEPART), path.heading(DRIVE_P2), EPS);
+            assertEquals(blue ? -166.337215 : -346.337215, path.heading(CORNER), 1e-6);
+            assertEquals(path.heading(CORNER), path.heading(PARK), EPS);
+            assertEquals(-10.700289, path.heading(CORNER)-path.heading(DEPART), 1e-6);
+            assertEquals(1520, path.driveMs(DRIVE_P2));
+            assertEquals(1080, path.driveMs(PARK));
+            int budget = 0;
+            Run run = new Run(v);
+            long start = run.now;
+            for (Phase phase : new Phase[]{DRIVE_P1, REAR_TURN, DEPART, DRIVE_P2, CORNER, PARK}) {
+                budget += path.driveMs(phase) + (phase.turn() ? TimedRoute.TURN_BRAKE_MS : TimedRoute.LINE_BRAKE_MS);
+                assertEquals(run.r.reason, phase, run.r.phase);
+                long since = run.now;
+                boolean powered = false;
+                while (run.r.phase == phase) {
+                    run.step(null, 0);
+                    WheelSpeeds w = run.r.wheels;
+                    if (w.frontRight == 0) continue;
+                    powered = true;
+                    assertEquals(phase == DRIVE_P1, w.frontRight > 0);
+                    assertEquals(phase.turn(), w.frontLeft * w.frontRight < 0);
+                    assertTrue(Math.abs(w.frontRight) <= Math.abs(phase.power) + EPS);
+                }
+                assertTrue(powered);
+                if (!phase.turn())
+                    assertEquals(path.driveMs(phase)+TimedRoute.LINE_BRAKE_MS, (run.now-since)/MS, 40);
+            }
+            assertEquals(17820, budget);
+            assertEquals(COMPLETE, run.r.phase);
+            assertTrue(run.now-start < TimedRoute.DEADLINE_MS*MS);
         }
+    }
+
+    @Test public void missedMirrorCornerAndSensorFailureCannotStartPark() {
+        Run r = new Run(RED_PARK_MIRROR);
+        while (!r.r.done() && r.r.phase != CORNER) r.step(null, 0);
+        assertEquals(CORNER, r.r.phase);
+        while (!r.r.done() && r.r.phase == CORNER) {
+            r.now += 20*MS;
+            // A slow response clears the stall check but misses the short turn.
+            if (r.r.wheels.frontLeft > 0) {
+                r.yaw -= Math.toRadians(.025);
+                r.ticks[0] = ++r.ticks[2];
+                r.ticks[1]--;
+            }
+            r.r.step(r.now, r.ticks, r.yaw, TargetObservation.NONE);
+        }
+        assertEquals("Unsafe turn heading", r.r.reason);
+        assertEquals(ABORT, r.r.phase);
+        assertSame(WheelSpeeds.STOP, r.r.wheels);
+        Run blue = new Run(BLUE_PARK_MIRROR);
+        blue.step(null, 0);
+        blue.r.step(blue.now+20*MS, blue.ticks, Double.NaN, TargetObservation.NONE);
+        assertEquals(ABORT, blue.r.phase);
+        assertSame(WheelSpeeds.STOP, blue.r.wheels);
+    }
+
+    @Test public void stopAndDeadlineLatch() {
+        for (CompetitionVariant v : new CompetitionVariant[]{RED_PARK_MIRROR, BLUE_PARK_MIRROR, BLUE_PARK}) {
+            checkTermination(v, true);
+            checkTermination(v, false);
+        }
+    }
+
+    private void checkTermination(CompetitionVariant v, boolean stop) {
+        Run run = new Run(v);
+        run.step(null, 0);
+        assertTrue(run.r.wheels.frontLeft > 0);
+        if (stop) run.r.abort("FTC STOP");
+        else run.r.step(30000 * MS, run.ticks, run.yaw, TargetObservation.NONE);
+        run.step(null, 0);
+        assertEquals(stop ? "FTC STOP" : "Deadline", run.r.reason);
+        assertEquals(ABORT, run.r.phase);
+        assertSame(WheelSpeeds.STOP, run.r.wheels);
     }
 }

@@ -5,54 +5,88 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 
-/** Nominal screening only. Dimensions and diagram-derived boxes are not surveyed. */
+/** Nominal screening only. All dimensions include protrusions and require measurement. */
 public class FieldEnvelopeTest {
-    private static final double HALF_LENGTH = 7.7911, HALF_WIDTH = 8;
+    // Example body and a centered 3 x 1 inch rear camera beyond the body.
+    // Also sweep the original full rectangle including both rear corners.
+    // Longitudinal coordinates are relative to the drive pivot, positive forward.
+    private static final double[][] PARTS = {
+        {-6.7911, 7.7911, 8}, {-7.7911, -6.7911, 1.5}, {-7.7911, 7.7911, 8}
+    };
 
-    // Separating axes of the robot and an axis-aligned field rectangle.
-    private static boolean overlaps(double dx, double dy, double c, double s, double w, double h) {
-        double a = Math.abs(c), b = Math.abs(s);
-        return Math.abs(dx) <= w + HALF_LENGTH*a + HALF_WIDTH*b
-                && Math.abs(dy) <= h + HALF_LENGTH*b + HALF_WIDTH*a
-                && Math.abs(dx*c + dy*s) <= HALF_LENGTH + w*a + h*b
-                && Math.abs(dy*c - dx*s) <= HALF_WIDTH + w*b + h*a;
+    private static final class Box {
+        final double x, y, c, s, length, width, rx, ry;
+
+        Box(double px, double py, double angle, double rear, double front, double halfWidth) {
+            c = Math.cos(angle);
+            s = Math.sin(angle);
+            x = px + (front+rear)*c/2;
+            y = py + (front+rear)*s/2;
+            length = (front-rear)/2;
+            width = halfWidth;
+            rx = length*Math.abs(c) + width*Math.abs(s);
+            ry = length*Math.abs(s) + width*Math.abs(c);
+        }
+
+        // Separating axes of the robot part and an axis-aligned field rectangle.
+        boolean overlaps(double cx, double cy, double w, double h) {
+            double dx = x-cx, dy = y-cy;
+            double a = Math.abs(c), b = Math.abs(s);
+            return Math.abs(dx) <= w + rx && Math.abs(dy) <= h + ry
+                    && Math.abs(dx*c + dy*s) <= length + w*a + h*b
+                    && Math.abs(dy*c - dx*s) <= width + w*b + h*a;
+        }
+
+        boolean flower() {
+            return overlaps(3, 48, 3, 3) || overlaps(141, 96, 3, 3)
+                    || overlaps(48, 141, 3, 3) || overlaps(96, 3, 3, 3);
+        }
+
+        boolean inside() {
+            return Math.min(x, 144-x) >= rx - 1e-8 && Math.min(y, 144-y) >= ry - 1e-8;
+        }
+    }
+
+    @Test public void rejectUnshiftedMirrorStartAndLongerCamera() {
+        for (FieldRoute f : new FieldRoute[]{FieldRoute.X, FieldRoute.Y}) {
+            double angle = Math.toRadians(f.heading(90));
+            assertTrue(new Box(f.x(58.924), f.y(7.7911), angle, -6.7911, 7.7911, 8).flower());
+            assertFalse(new Box(f.x(60), f.y(7.7911), angle, -8, -6.7911, 1.5).inside());
+        }
     }
 
     @Test public void nominalSweepIncludingPivots() {
-        double[][] poses = {
-            {58.924, 7.7911, 90},
-            {58.7151, 29.1077, DRIVE_P1.heading},
-            {58.7151, 29.1077, REAR_TURN.heading},
-            {58.7151, 29.1077, DEPART.heading},
-            {32.6338, 41.4057, DRIVE_P2.heading},
-            {32.6338, 41.4057, CORNER.heading},
-            {10.9649, 97.3269, PARK.heading}
-        };
         for (FieldRoute f : FieldRoute.values()) {
-            boolean flower = false, zone = false;
+            VariantPath p = new VariantPath(f);
+            double[][] poses = {
+                {p.startX, p.startY, f.heading(90)},
+                {p.p1X, p.p1Y, p.heading(DRIVE_P1)},
+                {p.p1X, p.p1Y, p.heading(REAR_TURN)},
+                {p.p1X, p.p1Y, p.heading(DEPART)},
+                {p.p2X, p.p2Y, p.heading(DRIVE_P2)},
+                {p.p2X, p.p2Y, p.heading(CORNER)},
+                {p.parkX, p.parkY, p.heading(PARK)}
+            };
             for (int i = 1; i < poses.length; i++) {
                 double[] a = poses[i-1], b = poses[i];
                 for (int j = 0; j <= 1000; j++) {
                     double t = j / 1000.0;
-                    double x = f.x(a[0] + t*(b[0]-a[0])), y = f.y(a[1] + t*(b[1]-a[1]));
-                    double angle = Math.toRadians(f.heading(a[2] + t*(b[2]-a[2])));
-                    double c = Math.cos(angle), s = Math.sin(angle);
-                    double rx = HALF_LENGTH*Math.abs(c) + HALF_WIDTH*Math.abs(s);
-                    double ry = HALF_LENGTH*Math.abs(s) + HALF_WIDTH*Math.abs(c);
-                    assertTrue(Math.min(x, 144-x) >= rx - 1e-8);
-                    assertTrue(Math.min(y, 144-y) >= ry - 1e-8);
-                    assertTrue(Math.abs(x-72) >= rx);
-                    assertFalse(overlaps(x-72, y-72, c, s, 49.46/2, 38.95/2));
-                    flower |= overlaps(x-3, y-48, c, s, 3, 3)
-                            || overlaps(x-141, y-96, c, s, 3, 3)
-                            || overlaps(x-48, y-141, c, s, 3, 3)
-                            || overlaps(x-96, y-3, c, s, 3, 3);
-                    zone = overlaps(x-(f.flipX ? 138.5 : 5.5), y-(f.flipX ? 36 : 108), c, s, 5.5, 12);
+                    double x = a[0] + t*(b[0]-a[0]), y = a[1] + t*(b[1]-a[1]);
+                    double angle = Math.toRadians(a[2] + t*(b[2]-a[2]));
+                    boolean zone = false;
+                    for (double[] part : PARTS) {
+                        Box box = new Box(x, y, angle, part[0], part[1], part[2]);
+                        assertTrue(box.inside());
+                        assertTrue(Math.abs(box.x-72) >= box.rx);
+                        assertFalse(box.overlaps(72, 72, 49.46/2, 38.95/2));
+                        assertFalse(box.flower());
+                        if (part == PARTS[0]) zone = box.overlaps(f.flipX ? 138.5 : 5.5, f.flipX ? 36 : 108, 5.5, 12);
+                    }
                     if (i == 1 && j == 0) assertFalse(zone);
+                    if (i == poses.length-1 && j == 1000) assertTrue(zone);
                 }
             }
-            assertEquals(f.name(), f == FieldRoute.X || f == FieldRoute.Y, flower);
-            assertEquals(f.name(), f.reachesLoadingZone(), zone);
+            assertTrue(p.reachesLoadingZone());
         }
     }
 }
