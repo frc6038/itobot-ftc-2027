@@ -87,7 +87,7 @@ FieldEnvelopeTest her doğru ve pivotta 1001 örnek kullanır. [Kurulum rehberin
 
 ## SON SON SON TELEOP
 
-Yalnız LEGACY_POWER profilinde gamepad1 D-pad DOWN basılıyken önce feeder kesilir ve intake −0.25 çalışır. LT ve RT birlikte basılsa bile geri komut önceliklidir. Bırakınca tetikler tekrar değerlendirilir. LT yalnız intake, RT hazır olduğunda intake ve feeder, LT+RT birlikte kapalı. Atıcılar normal çalışmada %95 açık çevrimde kalır. X/Y lift yukarı/aşağı, A yön sıfırlama, B yön tutma, LB nişan, RB hassas sürüş. Intake kanal ve aşırı akım kilidi, STOP ve Main/Test kontrolleri korunur.
+Yalnız LEGACY_POWER profilinde gamepad1 D-pad DOWN basılıyken önce feeder kesilir ve intake −0.25 çalışır. LT ve RT birlikte basılsa bile geri komut önceliklidir. Bırakınca tetikler tekrar değerlendirilir. LT yalnız intake, RT hazır olduğunda intake ve feeder, LT+RT birlikte kapalı. Main ve SON SON SON TELEOP atıcıları normal çalışmada %90 açık çevrimde kalır. X/Y lift yukarı/aşağı, A yön sıfırlama, B yön tutma, LB nişan, RB hassas sürüş. Intake kanal ve aşırı akım kilidi, STOP ve Main/Test kontrolleri korunur.
 
 ## Geri dönüş
 

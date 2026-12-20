@@ -65,7 +65,7 @@ public class TeleOpFeederTest {
                     assertFalse(BaseTeleOp.commandLegacy(rig.shooter, realPowers, intakeOnly, request, true));
                     rig.assertFeed(false);
                     assertEquals(-.25, intakePower, 0);
-                    assertTrue(rig.shooter.autoStatus().contains("shooterLeft=0.95 shooterRight=0.95"));
+                    rig.assertShooterPower(.90);
                 }
                 assertEquals(request, BaseTeleOp.commandLegacy(
                         rig.shooter, realPowers, intakeOnly, request, false));
@@ -111,7 +111,7 @@ public class TeleOpFeederTest {
         rig.sample(2600, 0);
         command(false, false, null, TargetObservation.NONE, false, 2600, false);
         rig.assertSpinning();
-        assertTrue(rig.shooter.autoStatus().contains("shooterLeft=0.95 shooterRight=0.95"));
+        rig.assertShooterPower(.90);
         rig.shooter.stop();
         rig.assertStopped();
     }

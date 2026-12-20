@@ -270,7 +270,7 @@ abstract class BaseTeleOp extends OpMode {
         }
         telemetry.addData("Shooter/feeder", profile == TeleOpProfile.TEST
                 ? "DISABLED (0 power)"
-                : "LEGACY OPEN LOOP 95% - " + shooter.gate.fault);
+                : "LEGACY OPEN LOOP " + Math.round(RobotConfig.Shooter.TELEOP_POWER * 100) + "% - " + shooter.gate.fault);
     }
 
     @Override

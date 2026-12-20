@@ -350,8 +350,8 @@ public class ShooterSubsystemTest {
         Rig rig = new Rig(false, false, Double.NaN, Double.NaN);
         rig.shooter.startLegacyTeleOp();
 
-        assertEquals(.95, rig.l.power, 0);
-        assertEquals(.95, rig.r.power, 0);
+        assertEquals(.90, rig.l.power, 0);
+        assertEquals(.90, rig.r.power, 0);
         assertFalse(rig.shooter.feed(true));
 
         rig.ms = 2499;
