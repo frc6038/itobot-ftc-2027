@@ -64,10 +64,10 @@ public class DirectCompetitionTest {
         assertEquals("Loop gap or IMU jump",original.reason);
         assertTrue(r.wheels.frontLeft < 0 && Math.abs(r.wheels.frontLeft) < .04);
         assertEquals(8050,r.elapsed(8051*ms));
-        assertEquals(11520,DRIVE_P1.driveMs + DEPART.driveMs + r.path.driveMs(DRIVE_P2)
-                + CORNER.driveMs + r.path.driveMs(PARK) + 3*TimedRoute.LINE_BRAKE_MS
-                + 2*TimedRoute.TURN_BRAKE_MS);
-        assertTrue(11520 + VariantRoute.MIRROR_DELAY_MS < TimedRoute.DEADLINE_MS);
+        int budget = 4*TimedRoute.LINE_BRAKE_MS + 3*TimedRoute.TURN_BRAKE_MS;
+        for (int msLimit : r.path.plan.ms) budget += msLimit;
+        assertEquals(19080, budget);
+        assertTrue(budget + VariantRoute.MIRROR_DELAY_MS < TimedRoute.DEADLINE_MS);
     }
 
     private void simulate(CompetitionVariant selection) {
@@ -83,14 +83,19 @@ public class DirectCompetitionTest {
                 ? new RedDirectShoot.Run(drive, rig.shooter, intake, () -> now)
                 : new RedDirectShoot.Run(v, drive, score ? rig.shooter : null, score ? intake : null, () -> now);
         VariantRoute route = run.route;
+        if (mirror) {
+            assertEquals(1080, v.path.driveMs(PARK)); // legacy
+            assertEquals(v.field.flipX ? 270 : 90, route.heading, 0);
+            return; // Exercised via registered OpModes in MirrorCommandTest.
+        }
         assertEquals(v.field.heading(270), route.heading, 0);
         assertEquals(score ? SPINUP : DRIVE_P1, route.phase);
-        assertEquals(v.field.x(mirror ? 60 : 58.924), v.path.startX, 1e-8);
+        assertEquals(v.field.x(58.924), v.path.startX, 1e-8);
         assertEquals(v.field.y(7.7911), v.path.startY, 1e-8);
-        boolean shortened = selection != null && !mirror;
-        int parkMs = mirror ? 1080 : shortened ? 2200 : 2400;
+        boolean shortened = selection != null;
+        int parkMs = shortened ? 2200 : 2400;
         assertEquals(parkMs, route.path.driveMs(PARK));
-        assertEquals(mirror ? 1080 : 2400, v.path.driveMs(PARK)); // Legacy Vision
+        assertEquals(2400, v.path.driveMs(PARK)); // Legacy Vision
         for (TimedRoute.Phase phase : TimedRoute.Phase.values()) {
             if (phase != PARK) assertEquals(v.path.driveMs(phase), route.path.driveMs(phase));
         }
@@ -116,18 +121,13 @@ public class DirectCompetitionTest {
                 rig.assertStopped();
                 assertEquals(0, intake.getCommandedPower(), 0);
             }
-            if (mirror && t < 8000) {
-                assertTrue(route.waiting());
-                assertSame(WheelSpeeds.STOP, w);
-                continue; // Compare the entire post-delay trace with the original CRC.
-            }
             assertFalse(route.waiting());
             assertNotEquals(AIM, route.phase);
             assertNotEquals(REAR_TURN, route.phase);
             if (w.frontLeft != 0) {
                 if (route.phase == DEPART) {
                     departed = true;
-                    assertEquals(!mirror, w.frontRight > 0);
+                    assertTrue(w.frontRight > 0);
                 } else if (route.phase == CORNER) {
                     cornered = true;
                     assertTrue(w.frontRight < 0);
@@ -142,13 +142,12 @@ public class DirectCompetitionTest {
                 if (parkStart < 0) {
                     parkStart = t;
                     // Baseline affca0e through the transition into PARK.
-                    assertEquals(mirror ? 3868186997L : score ? 4218363547L : 3938780980L, trace.getValue());
+                    assertEquals(score ? 4218363547L : 3938780980L, trace.getValue());
                 } else {
                     assertEquals(t - parkStart >= parkMs, w == WheelSpeeds.STOP);
                 }
             }
             if (route.done()) {
-                if (mirror) assertEquals(8000 + 8060, t);
                 assertEquals(parkMs + 460, t - parkStart); // 450 ms brake sampled at 20 ms
                 break;
             }
@@ -162,6 +161,5 @@ public class DirectCompetitionTest {
         assertEquals(v.path.heading(PARK), route.heading, 3);
         // 9823aa1, 20 ms simulated samples, wheel powers rounded to 1 ppm.
         if (selection == null) assertEquals(1604605938L, trace.getValue());
-        if (mirror) assertEquals(2268516712L, trace.getValue());
     }
 }

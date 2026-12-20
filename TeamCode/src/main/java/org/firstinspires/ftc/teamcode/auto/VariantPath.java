@@ -8,6 +8,7 @@ import org.firstinspires.ftc.teamcode.auto.TimedRoute.Phase;
 final class VariantPath {
     final FieldRoute field;
     final boolean mirror;
+    final MirrorPlan plan;
     final double startX, startY, p1X, p1Y, p2X, p2Y, parkX, parkY;
     private final double departure, corner;
     private final int parkMs;
@@ -19,6 +20,17 @@ final class VariantPath {
     VariantPath(FieldRoute field, boolean competition) {
         this.field = field;
         mirror = field == FieldRoute.X || field == FieldRoute.Y;
+        plan = competition && mirror ? new MirrorPlan(field.flipX) : null;
+        if (plan != null) {
+            startX = plan.x[0]; startY = plan.y[0];
+            p1X = plan.x[1]; p1Y = plan.y[1];
+            p2X = plan.x[2]; p2Y = plan.y[2];
+            parkX = plan.x[4]; parkY = plan.y[4];
+            parkMs = plan.ms[6];
+            departure = plan.heading[1];
+            corner = plan.heading[3];
+            return;
+        }
         // Keep the first straight parallel to V3 while clearing the start-wall FLOWER.
         double offset = mirror ? 1.076 : 0;
         startX = field.x(58.924 + offset);

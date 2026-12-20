@@ -20,6 +20,12 @@ final class VariantRoute {
     private final boolean direct;
     static final long MIRROR_DELAY_MS = 8000;
     private boolean waiting;
+    int stage;
+    long delayCompleted;
+    String state() {
+        if (waiting()) return "MIRROR WAIT";
+        return path.plan == null || done() ? phase.name() : MirrorPlan.NAMES[stage];
+    }
     final VariantPath path;
 
     static VariantRoute direct(CompetitionVariant variant, long now) {
@@ -33,7 +39,7 @@ final class VariantRoute {
     private final HorizontalAimController aim;
     private static final int NEAR_PULSE_MS = 80, FAR_PULSE_MS = 180, AIM_BRAKE_MS = 120;
     private long pulseStart, observeAfter;
-    private final long start;
+    final long start;
     private long since, last, brakeAt, lastFrame, lastDriven;
     private double previousYaw, phaseHeading;
     private final int[] previous = new int[3], checkpoint = new int[3];
@@ -56,7 +62,7 @@ final class VariantRoute {
         this.variant = variant;
         start = since = now;
         waiting = direct && path.mirror;
-        heading = phaseHeading = variant.field.heading(direct ? 270 : 90);
+        heading = phaseHeading = path.plan == null ? variant.field.heading(direct ? 270 : 90) : path.plan.initial;
         aim = direct ? null : new HorizontalAimController(AIM_KP, .55, .85,
                 AIM_TOLERANCE_RADIANS, AIM_BEARING_OFFSET_RADIANS, MAX_TARGET_AGE_NANOS);
         if (direct && variant.directScoring()) phase = SPINUP;
@@ -104,6 +110,7 @@ final class VariantRoute {
             wheels = WheelSpeeds.STOP;
             if (elapsed(now) < MIRROR_DELAY_MS) return;
             waiting = false;
+            delayCompleted = now;
             since = now; // Full DRIVE_P1 ramp even if this loop arrives late.
         }
         long age = (now - since) / MS;
@@ -133,9 +140,15 @@ final class VariantRoute {
         boolean reverseFirst = direct && phase == DRIVE_P1;
         // Transform the reversed heading before reflection to keep the continuous IMU branch.
         double targetHeading = reverseFirst ? variant.field.heading(DRIVE_P1.heading + 180) : path.heading(phase);
+        MirrorPlan plan = path.plan;
+        if (plan != null) {
+            // Leave the wall square before applying the small first-line correction.
+            targetHeading = stage == 0 && age < 180 ? plan.initial : plan.target(stage);
+        }
         double error = targetHeading - heading;
         double sign = reverseFirst ? -1 : Math.signum(path.power(phase));
-        int driveMs = path.driveMs(phase);
+        if (plan != null) sign = plan.sign(stage);
+        int driveMs = plan == null ? path.driveMs(phase) : plan.ms[stage];
         if (now < since) return;
         if (turn && sign * (heading - phaseHeading) < -6) { abort("Wrong turn direction"); return; }
         if (!turn && Math.abs(error) > 18) { abort("Unsafe line heading"); return; }
@@ -147,6 +160,11 @@ final class VariantRoute {
             // The short mirror corner is smaller than V3's 18-degree gross fault limit.
             double limit = path.mirror && (phase == DEPART || phase == CORNER) ? 5 : 18;
             if (Math.abs(error) > limit) { abort("Unsafe turn heading"); return; }
+            if (plan != null) {
+                if (stage == MirrorPlan.PHASES.length-1) enter(COMPLETE,now);
+                else enter(MirrorPlan.PHASES[++stage],now);
+                return;
+            }
             switch (phase) {
                 case DRIVE_P1: enter(direct ? DEPART : REAR_TURN, now); break;
                 case REAR_TURN:

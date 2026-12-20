@@ -55,6 +55,40 @@ public class FieldEnvelopeTest {
         }
     }
 
+    @Test public void sideParkBothAlliancesAndFinalZoneGap() {
+        for (FieldRoute f : new FieldRoute[]{FieldRoute.IDENTITY,FieldRoute.BOTH}) {
+            SidePark.Run r = new SidePark.Run(f,0);
+            for (int i=0;i<2;i++) {
+                for (int j=0;j<=1000;j++) {
+                    double t = j/1000.0;
+                    double x = r.x[i]+t*(r.x[i+1]-r.x[i]);
+                    double y = r.y[i]+t*(r.y[i+1]-r.y[i]);
+                    for (double[] part : PARTS) {
+                        Box b = new Box(x,y,r.initial+r.trim[i],part[0],part[1],part[2]);
+                        assertTrue(b.inside());
+                        assertTrue(Math.min(b.x,144-b.x)-b.rx > 1.72);
+                        assertFalse(b.flower());
+                        assertFalse(b.overlaps(72,72,49.46/2,38.95/2));
+                        if (i==1 && j==1000)
+                            assertFalse(b.overlaps(f.flipX ? 138.5 : 5.5,f.flipX ? 36 : 108,5.5,12));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test public void mirrorAllianceGeometry() {
+        MirrorPlan red = new MirrorPlan(false), blue = new MirrorPlan(true);
+        assertTrue(new Box(58.7151,136.2089,Math.PI/2,-7.7911,7.7911,8).flower());
+        assertFalse(new Box(58.7151,141.5,Math.PI/2,-7.7911,7.7911,8).inside());
+        assertArrayEquals(new int[]{800,4200,1080,2600,1420,4900,1380},red.ms);
+        for (int i=0;i<5;i++) {
+            assertEquals(144,red.x[i]+blue.x[i],1e-8);
+            assertEquals(144,red.y[i]+blue.y[i],1e-8);
+            if (i<4) assertEquals(180,blue.heading[i]-red.heading[i],1e-8);
+        }
+    }
+
     @Test public void nominalSweepIncludingPivots() {
         for (FieldRoute f : FieldRoute.values()) sweep(f, false);
     }
@@ -82,6 +116,15 @@ public class FieldEnvelopeTest {
             {p.p2X, p.p2Y, p.heading(CORNER)},
             {p.parkX, p.parkY, p.heading(PARK)}
         };
+        if (p.plan != null) {
+            MirrorPlan m = p.plan;
+            poses = new double[8][3];
+            poses[0] = new double[]{m.x[0],m.y[0],m.initial};
+            for (int j=1; j<=7; j++) {
+                int point = (j+1)/2;
+                poses[j] = new double[]{m.x[point],m.y[point],m.target(j-1)};
+            }
+        }
         for (int i = 1; i < poses.length; i++) {
             double[] a = poses[i-1], b = poses[i];
             for (int j = 0; j <= 1000; j++) {

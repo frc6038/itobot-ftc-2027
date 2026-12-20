@@ -6,6 +6,8 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import java.util.function.LongSupplier;
+import java.util.function.Consumer;
+import org.firstinspires.ftc.teamcode.drive.WheelSpeeds;
 import org.firstinspires.ftc.teamcode.BuildConfig;
 import org.firstinspires.ftc.teamcode.auto.TimedRoute.Phase;
 import org.firstinspires.ftc.teamcode.config.RobotConfig.Drive;
@@ -46,14 +48,17 @@ public class RedDirectShoot extends OpMode {
     private AutoSession session;
     private Run run;
     private boolean terminal;
+    private DcMotorEx[] inactive;
+    private boolean waitLogged;
 
     @Override public void init() {
+        MirrorPlan plan = competition && variant.path.mirror ? new MirrorPlan(variant.field.flipX) : null;
         telemetry.addLine(label + " / NO VISION");
         telemetry.addLine(variant.directScoring() ? "FIRES AT START / rear aimed at " + variant.target
                 : variant.path.mirror ? "PARK ONLY / 8 s STATIONARY AFTER START" : "PARK ONLY");
         telemetry.addData("Front against wall", "%s / %.0f deg", variant.side,
-                (variant.field.heading(270) + 360) % 360);
-        telemetry.addData("Pivot (in)", "(%.3f, %.4f) / reverse to P1", variant.path.startX, variant.path.startY);
+                plan == null ? (variant.field.heading(270) + 360) % 360 : plan.initial);
+        telemetry.addData("Pivot (in)", "(%.3f, %.4f) / reverse to P1", plan == null ? variant.path.startX : plan.x[0], plan == null ? variant.path.startY : plan.y[0]);
         telemetry.addData("Source", BuildConfig.SOURCE_REVISION);
         try {
             session = AutoSession.open(this);
@@ -69,10 +74,11 @@ public class RedDirectShoot extends OpMode {
             if (competition && variant.path.mirror) {
                 drive.stop();
                 // Clear any configured scoring outputs without requiring scoring hardware.
-                for (String name : new String[]{Shooter.LEFT_NAME, Shooter.RIGHT_NAME, Shooter.FEEDER_NAME, Intake.NAME}) {
-                    DcMotorEx motor = hardwareMap.tryGet(DcMotorEx.class, name);
-                    if (motor != null) motor.setPower(0);
-                }
+                inactive = new DcMotorEx[]{hardwareMap.tryGet(DcMotorEx.class, Shooter.LEFT_NAME),
+                        hardwareMap.tryGet(DcMotorEx.class, Shooter.RIGHT_NAME),
+                        hardwareMap.tryGet(DcMotorEx.class, Shooter.FEEDER_NAME),
+                        hardwareMap.tryGet(DcMotorEx.class, Intake.NAME)};
+                Run.zero(inactive);
             }
             if (!variant.directScoring()) return;
             intakeIO = new RevIntakeIO(hardwareMap);
@@ -84,10 +90,18 @@ public class RedDirectShoot extends OpMode {
         }
     }
 
+    final Run createRun(DriveIO io, LongSupplier clock) {
+        return competition ? new Run(variant, io, shooter, intake, clock)
+                : new Run(io, shooter, intake, clock);
+    }
+
     @Override public void start() {
         if (terminal) return;
-        run = competition ? new Run(variant, drive, shooter, intake, System::nanoTime)
-                : new Run(drive, shooter, intake, System::nanoTime);
+        run = createRun(drive, System::nanoTime);
+        if (run.route.waiting()) {
+            session.offer("MIRROR START ns=" + run.route.start + " opMode=" + label
+                    + " source=" + BuildConfig.SOURCE_REVISION);
+        }
         loop(); // Commit the first shot command in START itself.
     }
 
@@ -111,10 +125,26 @@ public class RedDirectShoot extends OpMode {
             run.step(cycle, ticks, yaw, intakeReady);
             if (route.done()) { finish(route.reason); return; }
             if (!route.phase.spinning()) {
-                drive.setAutonomousWheelSpeeds(route.wheels);
+                if (route.path.plan != null) {
+                    if (!route.waiting() && !waitLogged) {
+                        session.offer("MIRROR WAIT COMPLETE ns=" + route.delayCompleted
+                                + " elapsedMs=" + route.elapsed(route.delayCompleted));
+                        waitLogged = true;
+                    }
+                    if (gamepad1.b) { finish("Operator abort"); return; }
+                    boolean first = run.writeMirror(drive::setAutonomousWheelSpeeds, inactive);
+                    if (route.done()) { finish(route.reason); return; }
+                    if (first) session.offer("MIRROR FIRST NONZERO ns=" + run.firstCommand
+                            + " elapsedMs=" + route.elapsed(run.firstCommand)
+                            + " left=" + route.wheels.frontLeft + " right=" + route.wheels.frontRight);
+                } else drive.setAutonomousWheelSpeeds(route.wheels);
                 if (drive.forwardLimited() || drive.forwardUnobserved()) { finish("Drive inhibited"); return; }
             }
-            String state = route.waiting() ? "MIRROR_WAIT" : route.phase.name();
+            String state = route.state();
+            if (route.waiting()) {
+                telemetry.addData("MIRROR WAIT", "%.2f s", (VariantRoute.MIRROR_DELAY_MS-route.elapsed(cycle)) / 1000.0);
+                telemetry.addData("Source", BuildConfig.SOURCE_REVISION);
+            }
             session.sample(state, cycle, ticks, yaw, imu.yawRateRadiansPerSecond(),
                     route.wheels, route.wheels, "heading=" + route.heading + (shooter == null ? " park only"
                     : " " + shooter.autoStatus() + " intake=" + intake.getCommandedPower()));
@@ -148,6 +178,27 @@ public class RedDirectShoot extends OpMode {
         private final IntakeSubsystem intake;
         private final LongSupplier clock;
         private boolean started;
+        long firstCommand;
+
+        static void zero(DcMotorEx[] motors) {
+            for (DcMotorEx m : motors) if (m != null) m.setPower(0);
+        }
+
+        // Final interlock at the autonomous drive write, independent of phase timing.
+        boolean writeMirror(Consumer<WheelSpeeds> output, DcMotorEx[] inactive) {
+            long now = clock.getAsLong();
+            if (now < route.start || route.elapsed(now) >= TimedRoute.DEADLINE_MS) route.abort("Deadline");
+            if (route.done() || route.waiting() || route.elapsed(now) < VariantRoute.MIRROR_DELAY_MS) {
+                output.accept(WheelSpeeds.STOP);
+                zero(inactive);
+                return false;
+            }
+            WheelSpeeds w = route.wheels;
+            output.accept(w);
+            if (firstCommand != 0 || w.frontLeft == 0 && w.frontRight == 0) return false;
+            firstCommand = now;
+            return true;
+        }
 
         Run(DriveIO drive, ShooterSubsystem shooter, IntakeSubsystem intake, LongSupplier clock) {
             this(null, drive, shooter, intake, clock);
