@@ -6,6 +6,7 @@ import static org.firstinspires.ftc.teamcode.auto.TimedRoute.Phase.SPINUP;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.HardwareMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import org.firstinspires.ftc.teamcode.config.RobotConfig.Intake;
@@ -18,13 +19,18 @@ public final class ShootOnly extends OpMode {
     private Run run;
 
     @Override public void init() {
+        run = createRun(hardwareMap, 0);
+        telemetry.addLine("SHOOT ONLY / FIRES AT START / NO DRIVE");
+    }
+
+    static Run createRun(HardwareMap hardwareMap, long delayMs) {
         // Only INIT touches the drive motors. Never acquire a drive controller or lift.
         zeroMotors(hardwareMap.getAll(DcMotor.class));
         RevIntakeIO io = new RevIntakeIO(hardwareMap);
         IntakeSubsystem intake = new IntakeSubsystem(io, Intake.INTAKE_POWER,
                 Intake.OUTTAKE_POWER, Intake.TRIGGER_DEADBAND);
-        run = new Run(new ShooterSubsystem(hardwareMap, false), intake, io::channelReady, System::nanoTime);
-        telemetry.addLine("SHOOT ONLY / FIRES AT START / NO DRIVE");
+        return new Run(new ShooterSubsystem(hardwareMap, false), intake, io::channelReady,
+                System::nanoTime, delayMs);
     }
 
     static void zeroMotors(Iterable<DcMotor> motors) {
@@ -53,12 +59,19 @@ public final class ShootOnly extends OpMode {
         private final IntakeSubsystem intake;
         private final BooleanSupplier intakeReady;
         private final LongSupplier clock;
+        private final long delayNs;
         private long start, since;
         private boolean started, terminal, completed;
         private TimedRoute.Phase phase;
         String status = "Ready";
 
         Run(ShooterSubsystem shooter, IntakeSubsystem intake, BooleanSupplier intakeReady, LongSupplier clock) {
+            this(shooter, intake, intakeReady, clock, 0);
+        }
+
+        Run(ShooterSubsystem shooter, IntakeSubsystem intake, BooleanSupplier intakeReady,
+                LongSupplier clock, long delayMs) {
+            this.delayNs = delayMs * MS;
             this.shooter = shooter;
             this.intake = intake;
             this.intakeReady = intakeReady;
@@ -88,6 +101,12 @@ public final class ShootOnly extends OpMode {
             try {
                 long now = clock.getAsLong();
                 if (expired(now)) return;
+                // The global deadline includes the wait. Spin-up still starts after motor writes.
+                if (phase == null && now - start < delayNs) {
+                    long remaining = delayNs - (now - start);
+                    status = "Wait " + ((remaining + MS - 1) / MS) + " ms";
+                    return;
+                }
                 if (phase == FEED && now - since >= TimedRoute.FEED_MS * MS) {
                     stop("Complete");
                     completed = true;

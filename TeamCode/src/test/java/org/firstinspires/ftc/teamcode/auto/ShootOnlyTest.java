@@ -21,7 +21,7 @@ public class ShootOnlyTest {
         intakePower = power;
         if (power > 0) ms += 23; // Feed timing starts after this write.
     }, 1, .25, .1);
-    private final ShootOnly.Run run = new ShootOnly.Run(rig.shooter, intake, () -> ready, () -> ms * 1000000);
+    private ShootOnly.Run run = new ShootOnly.Run(rig.shooter, intake, () -> ready, () -> ms * 1000000);
 
     private void at(int time) {
         ms = time;
@@ -158,6 +158,75 @@ public class ShootOnlyTest {
 
     @Test public void deadlinePreventsLateFeed() {
         run.start();
+        at(29000);
+        assertEquals("Deadline", run.status);
+        terminal();
+    }
+
+    private void startDelayed() {
+        run = new ShootOnly.Run(rig.shooter, intake, () -> ready, () -> ms * 1_000_000L,
+                ShootOnly10S.DELAY_MS);
+        run.start();
+    }
+
+    private void idle() {
+        rig.assertStopped();
+        assertEquals(0, intakePower, 0);
+    }
+
+    @Test public void delayedEntryCountsFromStartThenUsesSameScoringTimes() {
+        Autonomous entry = ShootOnly10S.class.getAnnotation(Autonomous.class);
+        assertEquals("ITOBOT: SHOOT ONLY 10S", entry.name());
+        assertEquals("Competition", entry.group());
+        ms = 500;
+        startDelayed();
+        assertEquals("Wait 10000 ms", run.status);
+        idle();
+        for (int t = 520; t < 10500; t += 20) { at(t); idle(); }
+        at(10499);
+        assertEquals("Wait 1 ms", run.status);
+        idle();
+        at(10500);
+        active(false);
+        at(13499);
+        active(false);
+        at(13500);
+        active(true);
+        at(19522);
+        active(true);
+        at(19523);
+        assertEquals("Complete", run.status);
+        terminal();
+    }
+
+    @Test public void stopDuringCountdownPreventsLateStart() {
+        startDelayed();
+        at(9999);
+        run.stop("FTC STOP");
+        terminal();
+        at(15000);
+        idle();
+    }
+
+    @Test public void faultAtCountdownEndPreventsShot() {
+        startDelayed();
+        ready = false;
+        at(10000);
+        assertEquals("Intake channel fault", run.status);
+        terminal();
+    }
+
+    @Test public void delayDoesNotExtendDeadlineDuringFeedWrite() {
+        startDelayed();
+        at(10000);
+        active(false);
+        at(28990);
+        assertEquals("Deadline", run.status);
+        terminal();
+    }
+
+    @Test public void firstLoopAtDeadlineCannotStartShooter() {
+        startDelayed();
         at(29000);
         assertEquals("Deadline", run.status);
         terminal();
