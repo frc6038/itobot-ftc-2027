@@ -19,11 +19,10 @@ final class VariantRoute {
     final CompetitionVariant variant;
     private final boolean direct;
 
-    static VariantRoute redDirect(long now) {
-        return new VariantRoute(CompetitionVariant.RED_PARK, now, true);
+    static VariantRoute direct(CompetitionVariant variant, long now) {
+        return new VariantRoute(variant, now, true);
     }
-    private final HorizontalAimController aim = new HorizontalAimController(AIM_KP, .55, .85,
-            AIM_TOLERANCE_RADIANS, AIM_BEARING_OFFSET_RADIANS, MAX_TARGET_AGE_NANOS);
+    private final HorizontalAimController aim;
     private static final int NEAR_PULSE_MS = 80, FAR_PULSE_MS = 180, AIM_BRAKE_MS = 120;
     private long pulseStart, observeAfter;
     private final long start;
@@ -47,8 +46,10 @@ final class VariantRoute {
         this.direct = direct;
         this.variant = variant;
         start = since = now;
-        heading = phaseHeading = direct ? 270 : variant.field.heading(90);
-        if (direct) phase = SPINUP;
+        heading = phaseHeading = variant.field.heading(direct ? 270 : 90);
+        aim = direct ? null : new HorizontalAimController(AIM_KP, .55, .85,
+                AIM_TOLERANCE_RADIANS, AIM_BEARING_OFFSET_RADIANS, MAX_TARGET_AGE_NANOS);
+        if (direct && variant.directScoring()) phase = SPINUP;
         if (!variant.enabled()) abort(variant.blockReason());
     }
 
@@ -77,6 +78,10 @@ final class VariantRoute {
 
     // Anchor each timed interval to its successful hardware write.
     void scoringOutputStarted(long now) { since = now; }
+
+    void stepDirect(long now, int[] ticks, double yaw) {
+        step(now, ticks, yaw, TargetObservation.NONE);
+    }
 
     void step(long now, int[] ticks, double yaw, TargetObservation raw) {
         if (done()) return;
@@ -109,7 +114,9 @@ final class VariantRoute {
         boolean turn = phase.turn();
         VariantPath path = variant.path;
         boolean reverseFirst = direct && phase == DRIVE_P1;
-        double error = path.heading(phase) + (reverseFirst ? 180 : 0) - heading;
+        // Transform the reversed heading before reflection to keep the continuous IMU branch.
+        double targetHeading = reverseFirst ? variant.field.heading(DRIVE_P1.heading + 180) : path.heading(phase);
+        double error = targetHeading - heading;
         double sign = reverseFirst ? -1 : Math.signum(path.power(phase));
         int driveMs = path.driveMs(phase);
         if (now < since) return;

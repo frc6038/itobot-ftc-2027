@@ -24,6 +24,9 @@ enum CompetitionVariant {
         label = "ITOBOT: " + name().replace('_', ' ');
     }
 
+    // Standard HIVE orientation leaves the mirror starts without a guaranteed active cell.
+    boolean directScoring() { return scoring && !path.mirror; }
+
     boolean enabled() {
         return path.reachesLoadingZone();
     }

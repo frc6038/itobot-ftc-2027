@@ -16,10 +16,25 @@ import org.firstinspires.ftc.teamcode.drive.RevMecanumDriveIO;
 import org.firstinspires.ftc.teamcode.mechanisms.intake.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.mechanisms.intake.RevIntakeIO;
 import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystem;
-import org.firstinspires.ftc.teamcode.vision.TargetObservation;
 
 @Autonomous(name = "ITOBOT: RED DIRECT SHOOT", group = "Field Test")
-public final class RedDirectShoot extends OpMode {
+public class RedDirectShoot extends OpMode {
+    private final CompetitionVariant variant;
+    private final String label;
+
+    public RedDirectShoot() {
+        this(CompetitionVariant.RED_NORMAL, "ITOBOT: RED DIRECT SHOOT");
+    }
+
+    private RedDirectShoot(CompetitionVariant variant) {
+        this(variant, variant.label);
+    }
+
+    private RedDirectShoot(CompetitionVariant variant, String label) {
+        this.variant = variant;
+        this.label = label;
+    }
+
     private RevMecanumDriveIO drive;
     private DcMotorEx[] motors;
     private DriveSnapshot snapshot;
@@ -32,9 +47,12 @@ public final class RedDirectShoot extends OpMode {
     private boolean terminal;
 
     @Override public void init() {
-        telemetry.addLine("RED DIRECT SHOOT / FIRES AT START / NO VISION");
-        telemetry.addLine("Front against audience wall, 270 deg. Rear aimed at RED AUDIENCE.");
-        telemetry.addLine("Pivot (58.924, 7.7911) in / reverse to P1 / FIELD TEST");
+        telemetry.addLine(label + " / NO VISION");
+        telemetry.addLine(variant.directScoring() ? "FIRES AT START / rear aimed at " + variant.target
+                : variant.path.mirror ? "PARK ONLY / MIRROR CELL NOT GUARANTEED" : "PARK ONLY");
+        telemetry.addData("Front against wall", "%s / %.0f deg", variant.side,
+                (variant.field.heading(270) + 360) % 360);
+        telemetry.addData("Pivot (in)", "(%.3f, %.4f) / reverse to P1", variant.path.startX, variant.path.startY);
         telemetry.addData("Source", BuildConfig.SOURCE_REVISION);
         try {
             session = AutoSession.open(this);
@@ -47,6 +65,7 @@ public final class RedDirectShoot extends OpMode {
             };
             imu = new RevImuHeadingSource(hardwareMap);
             snapshot = new DriveSnapshot(hardwareMap, 3);
+            if (!variant.directScoring()) return;
             intakeIO = new RevIntakeIO(hardwareMap);
             intake = new IntakeSubsystem(intakeIO, Intake.INTAKE_POWER,
                     Intake.OUTTAKE_POWER, Intake.TRIGGER_DEADBAND);
@@ -58,7 +77,7 @@ public final class RedDirectShoot extends OpMode {
 
     @Override public void start() {
         if (terminal) return;
-        run = new Run(drive, shooter, intake, System::nanoTime);
+        run = new Run(variant, drive, shooter, intake, System::nanoTime);
         loop(); // Commit the first shot command in START itself.
     }
 
@@ -86,9 +105,9 @@ public final class RedDirectShoot extends OpMode {
                 if (drive.forwardLimited() || drive.forwardUnobserved()) { finish("Drive inhibited"); return; }
             }
             session.sample(route.phase.name(), cycle, ticks, yaw, imu.yawRateRadiansPerSecond(),
-                    route.wheels, route.wheels, "heading=" + route.heading + " " + shooter.autoStatus()
-                    + " intake=" + intake.getCommandedPower());
-            telemetry.addData("RED DIRECT", "%s / %d ms / %.1f deg", route.phase, route.elapsed(cycle), route.heading);
+                    route.wheels, route.wheels, "heading=" + route.heading + (shooter == null ? " park only"
+                    : " " + shooter.autoStatus() + " intake=" + intake.getCommandedPower()));
+            telemetry.addData(label, "%s / %d ms / %.1f deg", route.phase, route.elapsed(cycle), route.heading);
         } catch (RuntimeException e) {
             finish("Hardware I/O: " + e);
         }
@@ -120,11 +139,16 @@ public final class RedDirectShoot extends OpMode {
         private boolean started;
 
         Run(DriveIO drive, ShooterSubsystem shooter, IntakeSubsystem intake, LongSupplier clock) {
+            this(CompetitionVariant.RED_NORMAL, drive, shooter, intake, clock);
+        }
+
+        Run(CompetitionVariant variant, DriveIO drive, ShooterSubsystem shooter,
+                IntakeSubsystem intake, LongSupplier clock) {
             this.drive = drive;
             this.shooter = shooter;
             this.intake = intake;
             this.clock = clock;
-            route = VariantRoute.redDirect(clock.getAsLong());
+            route = VariantRoute.direct(variant, clock.getAsLong());
         }
 
         void stop(String why) {
@@ -145,9 +169,9 @@ public final class RedDirectShoot extends OpMode {
             }
             long now = clock.getAsLong();
             if (now - cycle >= 100_000_000L) { route.abort("Late command"); return; }
-            route.step(now, ticks, yaw, TargetObservation.NONE);
+            route.stepDirect(now, ticks, yaw);
             if (route.done()) return;
-            if (!started) {
+            if (!started && route.phase == SPINUP) {
                 shooter.startRedDirectShoot();
                 if (!shooter.bothCommanded() || !shooter.gate.fault.isEmpty()) {
                     route.abort("Shooter start failed " + shooter.gate.fault);
@@ -165,5 +189,45 @@ public final class RedDirectShoot extends OpMode {
                 TimedAuto.stopAll(null, shooter, intake);
             }
         }
+    }
+
+    @Autonomous(name = "ITOBOT: RED NORMAL", group = "Competition")
+    public static final class RedNormal extends RedDirectShoot {
+        public RedNormal() { super(CompetitionVariant.RED_NORMAL); }
+    }
+
+    @Autonomous(name = "ITOBOT: RED MIRROR", group = "Competition")
+    public static final class RedMirror extends RedDirectShoot {
+        public RedMirror() { super(CompetitionVariant.RED_MIRROR); }
+    }
+
+    @Autonomous(name = "ITOBOT: BLUE NORMAL", group = "Competition")
+    public static final class BlueNormal extends RedDirectShoot {
+        public BlueNormal() { super(CompetitionVariant.BLUE_NORMAL); }
+    }
+
+    @Autonomous(name = "ITOBOT: BLUE MIRROR", group = "Competition")
+    public static final class BlueMirror extends RedDirectShoot {
+        public BlueMirror() { super(CompetitionVariant.BLUE_MIRROR); }
+    }
+
+    @Autonomous(name = "ITOBOT: RED PARK", group = "Competition")
+    public static final class RedPark extends RedDirectShoot {
+        public RedPark() { super(CompetitionVariant.RED_PARK); }
+    }
+
+    @Autonomous(name = "ITOBOT: RED PARK MIRROR", group = "Competition")
+    public static final class RedParkMirror extends RedDirectShoot {
+        public RedParkMirror() { super(CompetitionVariant.RED_PARK_MIRROR); }
+    }
+
+    @Autonomous(name = "ITOBOT: BLUE PARK", group = "Competition")
+    public static final class BluePark extends RedDirectShoot {
+        public BluePark() { super(CompetitionVariant.BLUE_PARK); }
+    }
+
+    @Autonomous(name = "ITOBOT: BLUE PARK MIRROR", group = "Competition")
+    public static final class BlueParkMirror extends RedDirectShoot {
+        public BlueParkMirror() { super(CompetitionVariant.BLUE_PARK_MIRROR); }
     }
 }

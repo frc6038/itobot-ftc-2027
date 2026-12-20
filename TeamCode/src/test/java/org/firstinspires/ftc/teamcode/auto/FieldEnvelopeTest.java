@@ -64,14 +64,14 @@ public class FieldEnvelopeTest {
         Box body = new Box(p.startX, p.startY, Math.toRadians(270), -6.7911, 7.7911, 8);
         assertEquals(0, body.y - body.ry, 1e-8);
         assertFalse(new Box(p.startX, p.startY, Math.toRadians(270), -6.7911, 8, 8).inside());
-        sweep(FieldRoute.IDENTITY, true);
+        for (FieldRoute f : FieldRoute.values()) sweep(f, true);
     }
 
     private void sweep(FieldRoute f, boolean direct) {
         VariantPath p = new VariantPath(f);
         double[][] poses = {
-            {p.startX, p.startY, direct ? 270 : f.heading(90)},
-            {p.p1X, p.p1Y, p.heading(DRIVE_P1) + (direct ? 180 : 0)},
+            {p.startX, p.startY, f.heading(direct ? 270 : 90)},
+            {p.p1X, p.p1Y, f.heading(DRIVE_P1.heading + (direct ? 180 : 0))},
             {p.p1X, p.p1Y, p.heading(REAR_TURN)},
             {p.p1X, p.p1Y, p.heading(DEPART)},
             {p.p2X, p.p2Y, p.heading(DRIVE_P2)},

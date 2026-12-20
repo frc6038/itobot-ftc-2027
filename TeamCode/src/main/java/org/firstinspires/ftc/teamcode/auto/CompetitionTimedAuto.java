@@ -21,7 +21,12 @@ import org.firstinspires.ftc.teamcode.vision.VisionPortalVisionIO;
 public abstract class CompetitionTimedAuto extends OpMode {
     private final CompetitionVariant variant;
 
-    CompetitionTimedAuto(CompetitionVariant variant) { this.variant = variant; }
+    private final String legacyLabel;
+
+    CompetitionTimedAuto(CompetitionVariant variant) {
+        this.variant = variant;
+        legacyLabel = "ITOBOT: LEGACY " + variant.name().replace('_', ' ');
+    }
 
     private RevMecanumDriveIO drive;
     // Read Hub alerts only. RevMecanumDriveIO remains the sole drive writer.
@@ -34,7 +39,7 @@ public abstract class CompetitionTimedAuto extends OpMode {
     private boolean terminal;
 
     @Override public void init() {
-        telemetry.addLine(variant.label);
+        telemetry.addLine(legacyLabel);
         telemetry.addData("Alliance", variant.alliance);
         FieldRoute field = variant.field;
         telemetry.addData("Start", "%s (%.3f, %.4f) %.0f deg", variant.side,
@@ -149,7 +154,7 @@ public abstract class CompetitionTimedAuto extends OpMode {
                 + " target=" + route.target.identity + " reason=" + route.reason
                 + (scoring.shooter == null ? "" : " " + scoring.shooter.autoStatus())
                 + " intake=" + (scoring.intake == null ? 0 : scoring.intake.getCommandedPower()));
-        telemetry.addData(variant.label, "%s / %d ms / %.1f deg", route.phase, route.elapsed(now), route.heading);
+        telemetry.addData(legacyLabel, "%s / %d ms / %.1f deg", route.phase, route.elapsed(now), route.heading);
         telemetry.addData("Scoring", route.reason);
     }
 
@@ -188,7 +193,7 @@ public abstract class CompetitionTimedAuto extends OpMode {
         terminal = true;
         if (route != null && !route.done()) route.abort(reason);
         TimedAuto.stopAll(drive, scoring.shooter, scoring.intake);
-        String result = variant.label + " " + (route == null ? ABORT : route.phase)
+        String result = legacyLabel + " " + (route == null ? ABORT : route.phase)
                 + " elapsedMs=" + (route == null ? 0 : route.elapsed(System.nanoTime())) + " reason=" + reason;
         if (session != null) session.finish("END " + result);
         telemetry.addLine(result);
@@ -202,42 +207,42 @@ public abstract class CompetitionTimedAuto extends OpMode {
         }
     }
 
-    @Autonomous(name = "ITOBOT: RED NORMAL", group = "Field Test")
+    @Autonomous(name = "ITOBOT: LEGACY RED NORMAL", group = "Legacy Vision")
     public static final class RedNormal extends CompetitionTimedAuto {
         public RedNormal() { super(CompetitionVariant.RED_NORMAL); }
     }
 
-    @Autonomous(name = "ITOBOT: RED MIRROR", group = "Field Test")
+    @Autonomous(name = "ITOBOT: LEGACY RED MIRROR", group = "Legacy Vision")
     public static final class RedMirror extends CompetitionTimedAuto {
         public RedMirror() { super(CompetitionVariant.RED_MIRROR); }
     }
 
-    @Autonomous(name = "ITOBOT: BLUE NORMAL", group = "Field Test")
+    @Autonomous(name = "ITOBOT: LEGACY BLUE NORMAL", group = "Legacy Vision")
     public static final class BlueNormal extends CompetitionTimedAuto {
         public BlueNormal() { super(CompetitionVariant.BLUE_NORMAL); }
     }
 
-    @Autonomous(name = "ITOBOT: BLUE MIRROR", group = "Field Test")
+    @Autonomous(name = "ITOBOT: LEGACY BLUE MIRROR", group = "Legacy Vision")
     public static final class BlueMirror extends CompetitionTimedAuto {
         public BlueMirror() { super(CompetitionVariant.BLUE_MIRROR); }
     }
 
-    @Autonomous(name = "ITOBOT: RED PARK", group = "Field Test")
+    @Autonomous(name = "ITOBOT: LEGACY RED PARK", group = "Legacy Vision")
     public static final class RedPark extends CompetitionTimedAuto {
         public RedPark() { super(CompetitionVariant.RED_PARK); }
     }
 
-    @Autonomous(name = "ITOBOT: RED PARK MIRROR", group = "Field Test")
+    @Autonomous(name = "ITOBOT: LEGACY RED PARK MIRROR", group = "Legacy Vision")
     public static final class RedParkMirror extends CompetitionTimedAuto {
         public RedParkMirror() { super(CompetitionVariant.RED_PARK_MIRROR); }
     }
 
-    @Autonomous(name = "ITOBOT: BLUE PARK", group = "Field Test")
+    @Autonomous(name = "ITOBOT: LEGACY BLUE PARK", group = "Legacy Vision")
     public static final class BluePark extends CompetitionTimedAuto {
         public BluePark() { super(CompetitionVariant.BLUE_PARK); }
     }
 
-    @Autonomous(name = "ITOBOT: BLUE PARK MIRROR", group = "Field Test")
+    @Autonomous(name = "ITOBOT: LEGACY BLUE PARK MIRROR", group = "Legacy Vision")
     public static final class BlueParkMirror extends CompetitionTimedAuto {
         public BlueParkMirror() { super(CompetitionVariant.BLUE_PARK_MIRROR); }
     }

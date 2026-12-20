@@ -40,13 +40,23 @@ public class CompetitionVariantTest {
         for (Class<?> entry : CompetitionTimedAuto.class.getClasses()) {
             Autonomous annotation = entry.getAnnotation(Autonomous.class);
             if (annotation != null) {
-                assertNotEquals("Blocked", annotation.group());
+                assertEquals("Legacy Vision", annotation.group());
+                assertTrue(annotation.name().startsWith("ITOBOT: LEGACY "));
                 assertTrue(names.add(annotation.name()));
             }
         }
         assertEquals(8, names.size());
+        for (Class<?> entry : RedDirectShoot.class.getClasses()) {
+            Autonomous annotation = entry.getAnnotation(Autonomous.class);
+            if (annotation != null) {
+                assertEquals("Competition", annotation.group());
+                assertTrue(names.add(annotation.name()));
+            }
+        }
+        assertEquals(16, names.size());
         for (CompetitionVariant v : CompetitionVariant.values()) {
             assertTrue(names.contains(v.label));
+            assertTrue(names.contains("ITOBOT: LEGACY " + v.name().replace('_', ' ')));
             assertTrue(v.enabled());
             assertEquals(!v.name().contains("PARK"), v.scoring);
         }
