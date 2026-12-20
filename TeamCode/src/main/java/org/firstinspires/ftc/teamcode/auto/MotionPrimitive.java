@@ -171,8 +171,17 @@ abstract class MotionPrimitive {
         private int attempts;
         private final DryRoute path;
 
+        private final double targetTicks, powerLimit;
+
         Straight() { this(null); }
-        Straight(DryRoute path) { this.path = path; }
+        Straight(DryRoute path) { this(path, TARGET, MAX_POWER); }
+        Straight(double targetTicks, double powerLimit) { this(null, targetTicks, powerLimit); }
+
+        private Straight(DryRoute path, double targetTicks, double powerLimit) {
+            this.path = path;
+            this.targetTicks = targetTicks;
+            this.powerLimit = powerLimit;
+        }
 
         private WheelSpeeds afterStop(long now, double remaining) {
             // Even a short correction ending before the 400 ms watchdog must
@@ -211,7 +220,7 @@ abstract class MotionPrimitive {
             position = forwardTicks(travel[0], travel[1], travel[2]);
             double measured = (position - old) / dt;
             speed += dt / (.07 + dt) * (measured - speed);
-            double remaining = path == null ? TARGET - sign * position : path.remainingTicks();
+            double remaining = path == null ? targetTicks - sign * position : path.remainingTicks();
             boolean precision = attempts > 0;
             if (path != null && path.safeStraight() && (braking || precision))
                 remaining = path.signedLineTicks();
@@ -260,7 +269,7 @@ abstract class MotionPrimitive {
             // coast. Reserve another 10 ticks and shed breakaway effort on motion.
             if (precision) desired = Math.min(desired, PRECISION_TPS);
             double effort;
-            double cap = precision ? PRECISION_POWER : MAX_POWER;
+            double cap = precision ? PRECISION_POWER : powerLimit;
             if (precision) {
                 effort = .22 + .0012 * (desired - approach);
                 if (approach < 40) effort = cap;

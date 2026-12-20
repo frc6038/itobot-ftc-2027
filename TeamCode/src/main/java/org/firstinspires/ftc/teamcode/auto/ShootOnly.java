@@ -54,7 +54,7 @@ public final class ShootOnly extends OpMode {
         private final BooleanSupplier intakeReady;
         private final LongSupplier clock;
         private long start, since;
-        private boolean started, terminal;
+        private boolean started, terminal, completed;
         private TimedRoute.Phase phase;
         String status = "Ready";
 
@@ -63,6 +63,11 @@ public final class ShootOnly extends OpMode {
             this.intake = intake;
             this.intakeReady = intakeReady;
             this.clock = clock;
+        }
+
+        TimedRoute.Phase scoringPhase() {
+            if (!terminal) return phase;
+            return completed ? TimedRoute.Phase.COMPLETE : TimedRoute.Phase.ABORT;
         }
 
         void start() {
@@ -85,6 +90,7 @@ public final class ShootOnly extends OpMode {
                 if (expired(now)) return;
                 if (phase == FEED && now - since >= TimedRoute.FEED_MS * MS) {
                     stop("Complete");
+                    completed = true;
                     return;
                 }
                 if (!intakeReady.getAsBoolean()) { stop("Intake channel fault"); return; }
