@@ -51,7 +51,7 @@ public class RedDirectShootTest {
             assertEquals(1+t/20, stops);
             if (t == 9000) break;
             assertEquals(t < 3000 ? SPINUP : FEED, route.phase);
-            rig.assertShooterPower(.85);
+            rig.assertShooterPower(.90);
             rig.assertFeed(t >= 3000);
             assertEquals(t >= 3000 ? 1 : 0, intake.getCommandedPower(), 0);
         }
