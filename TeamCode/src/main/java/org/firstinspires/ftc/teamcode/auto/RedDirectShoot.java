@@ -148,7 +148,7 @@ public final class RedDirectShoot extends OpMode {
             route.step(now, ticks, yaw, TargetObservation.NONE);
             if (route.done()) return;
             if (!started) {
-                shooter.startLegacyAuto();
+                shooter.startRedDirectShoot();
                 if (!shooter.bothCommanded() || !shooter.gate.fault.isEmpty()) {
                     route.abort("Shooter start failed " + shooter.gate.fault);
                     return;

@@ -6,7 +6,7 @@ Operatörün fiziksel olarak doğruladığı sürüm `4b9a3c60019730315ee8001c2c
 
 **START ile atıcılar hemen çalışır.** Kırmızı seyirci duvarında nominal pivot (58.924, 7.7911) inç. X kırmızı seyirci köşesinden maviye doğru ölçülür. Şasi önü seyirci duvarına temas eder ve −Y yönüne bakar (270°). Arkadaki atıcı +Y yönünde RED AUDIENCE hücresine bakar. Atış yönünü maçtan önce fiziksel olarak ayarlayın. IMU başlangıcı 270° kabul edilir. Yanlış yerleşimi otomatik düzeltmez. Kamera, hücre denetimi veya düğme onayı yoktur.
 
-INIT → START ile sürüş sıfırda tutulur. İki atıcı %90 açık çevrimde 3000 ms hızlanır. Sonraki 6000 ms boyunca atıcılar çalışırken intake ve feeder birlikte %100 çalışır. Süreler başarılı çıkış yazımından itibaren ölçülür. Üç mekanizma da kapanınca şasi geri gider. Atışta 3° üzeri yön kayması görevi keser. STOP, B, kanal, aşırı akım ve 29 s sınırı korunur.
+INIT → START ile sürüş sıfırda tutulur. İki atıcı %85 açık çevrimde 3000 ms hızlanır. Sonraki 6000 ms boyunca atıcılar çalışırken intake ve feeder birlikte %100 çalışır. Süreler başarılı çıkış yazımından itibaren ölçülür. Üç mekanizma da kapanınca şasi geri gider. Atışta 3° üzeri yön kayması görevi keser. STOP, B, kanal, aşırı akım ve 29 s sınırı korunur.
 
 | Faz | Sürekli şasi açısı | Güç | Hareket + fren (ms) |
 |---|---:|---:|---:|

@@ -21,10 +21,10 @@ public final class ShooterSubsystem {
         RIGHT_PULSE,
         BASELINE,
         TRIAL,
-        COMPETITION, LEGACY_TELEOP, LEGACY_AUTO;
+        COMPETITION, LEGACY_TELEOP, LEGACY_AUTO, RED_DIRECT;
 
         boolean legacy() {
-            return this == LEGACY_TELEOP || this == LEGACY_AUTO;
+            return this == LEGACY_TELEOP || this == LEGACY_AUTO || this == RED_DIRECT;
         }
 
         boolean controlled() {
@@ -138,6 +138,10 @@ public final class ShooterSubsystem {
         begin(Run.LEGACY_AUTO);
     }
 
+    public void startRedDirectShoot() {
+        begin(Run.RED_DIRECT);
+    }
+
     public void startLegacyTeleOp() {
         begin(Run.LEGACY_TELEOP);
     }
@@ -165,7 +169,8 @@ public final class ShooterSubsystem {
             run = next;
             if (!readHardware(true)) return;
             if (next.legacy()) {
-                setSharedPower(next == Run.LEGACY_AUTO ? AUTO_POWER : TELEOP_POWER);
+                setSharedPower(next == Run.RED_DIRECT ? 0.85
+                        : next == Run.LEGACY_AUTO ? AUTO_POWER : TELEOP_POWER);
                 legacyStarted = clock.getAsLong();
                 return;
             }

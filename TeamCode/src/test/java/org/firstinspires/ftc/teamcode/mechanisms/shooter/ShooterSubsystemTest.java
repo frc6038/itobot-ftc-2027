@@ -83,6 +83,11 @@ public class ShooterSubsystemTest {
 
         public void simulateShooterOvercurrent() { l.overCurrent = true; }
 
+        public void assertShooterPower(double power) {
+            assertEquals(power, l.power, 0);
+            assertEquals(power, r.power, 0);
+        }
+
         public void assertSpinning() {
             assertTrue(l.power > 0);
             assertEquals(l.power, r.power, 0);
