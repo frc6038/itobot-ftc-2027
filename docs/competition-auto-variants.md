@@ -2,6 +2,24 @@
 
 Operatörün fiziksel olarak doğruladığı sürüm `4b9a3c60019730315ee8001c2cba227383fcd184` üzerindeki **ITOBOT: TIMED AUTO**. Bu bilgi eski V3 belgesindeki deneme durumunu günceller. Yeni seçenekler fiziksel kabul bekliyor. Driver Station'da 30 saniye zamanlayıcıyla INIT → START kullanılır. Ek onay yok. STOP ve 29 s sınırı korunur.
 
+## ITOBOT: RED DIRECT SHOOT
+
+**START ile atıcılar hemen çalışır.** Kırmızı seyirci duvarında nominal pivot (58.924, 7.7911) inç. X kırmızı seyirci köşesinden maviye doğru ölçülür. Şasi önü seyirci duvarına temas eder ve −Y yönüne bakar (270°). Arkadaki atıcı +Y yönünde RED AUDIENCE hücresine bakar. Atış yönünü maçtan önce fiziksel olarak ayarlayın. IMU başlangıcı 270° kabul edilir. Yanlış yerleşimi otomatik düzeltmez. Kamera, hücre denetimi veya düğme onayı yoktur.
+
+INIT → START ile sürüş sıfırda tutulur. İki atıcı %90 açık çevrimde 3000 ms hızlanır. Sonraki 6000 ms boyunca atıcılar çalışırken intake ve feeder birlikte %100 çalışır. Süreler başarılı çıkış yazımından itibaren ölçülür. Üç mekanizma da kapanınca şasi geri gider. Atışta 3° üzeri yön kayması görevi keser. STOP, B, kanal, aşırı akım ve 29 s sınırı korunur.
+
+| Faz | Sürekli şasi açısı | Güç | Hareket + fren (ms) |
+|---|---:|---:|---:|
+| START → P1 geri | 270.5613° | −0.64 | 1170 + 450 |
+| DEPART sola | 334.755° | +0.60 | ≤3100 + 300 |
+| P1 → P2 geri | 334.755° | −0.63 | 1480 + 450 |
+| CORNER sağa | 291.1808° | −0.60 | ≤2700 + 300 |
+| P2 → PARK geri | 291.1808° | −0.60 | 2400 + 450 |
+
+Noktalar aşağıdaki IDENTITY satırıyla aynıdır. P1'de REAR_TURN yoktur. Nominal toplam üst sınır 21800 ms, döngü ve yazım gecikmeleri hariç. Gerçek atış mesafesi P1'den daha uzundur. İsabet, geri sürüş süresi ve park fiziksel kabul bekliyor.
+
+[Başlangıç kuralı G304](https://ftc-resources.firstinspires.org/ftc/game/manual-11) için duvar teması ve dört ön yük dahil gerçek yerleşimi kontrol edin. Modelde ön erişim 7.7911 inç olduğunda duvara temas var. Ön erişim 8 inç ise aynı pivotta taşma olur. Gerçek gövde, ön çıkıntılar ve arka kamera ölçülmeden yerleşim doğrulanamaz.
+
 ## Driver Station
 
 | Atış | Yalnız park | Başlangıç duvarı | Dönüşüm | Yakın küme (yalnız atış) | Durum |

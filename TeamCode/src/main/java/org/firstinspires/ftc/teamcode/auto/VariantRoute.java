@@ -17,6 +17,11 @@ import org.firstinspires.ftc.teamcode.vision.VisionMount;
 final class VariantRoute {
     private static final long MS = 1_000_000L;
     final CompetitionVariant variant;
+    private final boolean direct;
+
+    static VariantRoute redDirect(long now) {
+        return new VariantRoute(CompetitionVariant.RED_PARK, now, true);
+    }
     private final HorizontalAimController aim = new HorizontalAimController(AIM_KP, .55, .85,
             AIM_TOLERANCE_RADIANS, AIM_BEARING_OFFSET_RADIANS, MAX_TARGET_AGE_NANOS);
     private static final int NEAR_PULSE_MS = 80, FAR_PULSE_MS = 180, AIM_BRAKE_MS = 120;
@@ -35,9 +40,15 @@ final class VariantRoute {
     String reason = "";
 
     VariantRoute(CompetitionVariant variant, long now) {
+        this(variant, now, false);
+    }
+
+    private VariantRoute(CompetitionVariant variant, long now, boolean direct) {
+        this.direct = direct;
         this.variant = variant;
         start = since = now;
-        heading = phaseHeading = variant.field.heading(90);
+        heading = phaseHeading = direct ? 270 : variant.field.heading(90);
+        if (direct) phase = SPINUP;
         if (!variant.enabled()) abort(variant.blockReason());
     }
 
@@ -76,11 +87,19 @@ final class VariantRoute {
         if (phase == AIM) {
             align(now, age, raw);
         } else if (phase.spinning()) {
+            // Direct shooting is stationary at START. Never depart from a displaced launch pose.
+            if (direct && (Math.abs(heading - phaseHeading) > 3 || elapsed(now) >= CUTOFF_MS)) {
+                abort("Direct shot moved or timed out");
+                return;
+            }
             // Entering SPINUP latches the verified alignment. No camera dependency.
             if (Math.abs(heading - phaseHeading) > 3) depart(now, "Chassis moved");
             else if (elapsed(now) >= CUTOFF_MS) depart(now, "Park reserve");
             else if (phase == SPINUP && age >= SPINUP_MS) enter(FEED, now);
-            else if (phase == FEED && age >= FEED_MS) depart(now, "Feed complete");
+            else if (phase == FEED && age >= FEED_MS) {
+                if (direct) enter(DRIVE_P1, now);
+                else depart(now, "Feed complete");
+            }
         } else {
             move(now, age);
         }
@@ -89,8 +108,9 @@ final class VariantRoute {
     private void move(long now, long age) {
         boolean turn = phase.turn();
         VariantPath path = variant.path;
-        double error = path.heading(phase) - heading;
-        double sign = Math.signum(path.power(phase));
+        boolean reverseFirst = direct && phase == DRIVE_P1;
+        double error = path.heading(phase) + (reverseFirst ? 180 : 0) - heading;
+        double sign = reverseFirst ? -1 : Math.signum(path.power(phase));
         int driveMs = path.driveMs(phase);
         if (now < since) return;
         if (turn && sign * (heading - phaseHeading) < -6) { abort("Wrong turn direction"); return; }
@@ -104,7 +124,7 @@ final class VariantRoute {
             double limit = path.mirror && (phase == DEPART || phase == CORNER) ? 5 : 18;
             if (Math.abs(error) > limit) { abort("Unsafe turn heading"); return; }
             switch (phase) {
-                case DRIVE_P1: enter(REAR_TURN, now); break;
+                case DRIVE_P1: enter(direct ? DEPART : REAR_TURN, now); break;
                 case REAR_TURN:
                     if (variant.scoring && path.mirror && !mirrorScoreFits(now))
                         depart(now, "Insufficient scoring time");

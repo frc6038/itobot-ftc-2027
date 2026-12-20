@@ -81,6 +81,8 @@ public class ShooterSubsystemTest {
             return new Rig(false, ShooterSubsystem.approved(), Double.NaN, Double.NaN, ShaftController.configured());
         }
 
+        public void simulateShooterOvercurrent() { l.overCurrent = true; }
+
         public void assertSpinning() {
             assertTrue(l.power > 0);
             assertEquals(l.power, r.power, 0);

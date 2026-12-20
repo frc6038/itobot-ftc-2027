@@ -56,37 +56,47 @@ public class FieldEnvelopeTest {
     }
 
     @Test public void nominalSweepIncludingPivots() {
-        for (FieldRoute f : FieldRoute.values()) {
-            VariantPath p = new VariantPath(f);
-            double[][] poses = {
-                {p.startX, p.startY, f.heading(90)},
-                {p.p1X, p.p1Y, p.heading(DRIVE_P1)},
-                {p.p1X, p.p1Y, p.heading(REAR_TURN)},
-                {p.p1X, p.p1Y, p.heading(DEPART)},
-                {p.p2X, p.p2Y, p.heading(DRIVE_P2)},
-                {p.p2X, p.p2Y, p.heading(CORNER)},
-                {p.parkX, p.parkY, p.heading(PARK)}
-            };
-            for (int i = 1; i < poses.length; i++) {
-                double[] a = poses[i-1], b = poses[i];
-                for (int j = 0; j <= 1000; j++) {
-                    double t = j / 1000.0;
-                    double x = a[0] + t*(b[0]-a[0]), y = a[1] + t*(b[1]-a[1]);
-                    double angle = Math.toRadians(a[2] + t*(b[2]-a[2]));
-                    boolean zone = false;
-                    for (double[] part : PARTS) {
-                        Box box = new Box(x, y, angle, part[0], part[1], part[2]);
-                        assertTrue(box.inside());
-                        assertTrue(Math.abs(box.x-72) >= box.rx);
-                        assertFalse(box.overlaps(72, 72, 49.46/2, 38.95/2));
-                        assertFalse(box.flower());
-                        if (part == PARTS[0]) zone = box.overlaps(f.flipX ? 138.5 : 5.5, f.flipX ? 36 : 108, 5.5, 12);
-                    }
-                    if (i == 1 && j == 0) assertFalse(zone);
-                    if (i == poses.length-1 && j == 1000) assertTrue(zone);
+        for (FieldRoute f : FieldRoute.values()) sweep(f, false);
+    }
+
+    @Test public void redDirectFrontWallContactAndReverseSweep() {
+        VariantPath p = CompetitionVariant.RED_PARK.path;
+        Box body = new Box(p.startX, p.startY, Math.toRadians(270), -6.7911, 7.7911, 8);
+        assertEquals(0, body.y - body.ry, 1e-8);
+        assertFalse(new Box(p.startX, p.startY, Math.toRadians(270), -6.7911, 8, 8).inside());
+        sweep(FieldRoute.IDENTITY, true);
+    }
+
+    private void sweep(FieldRoute f, boolean direct) {
+        VariantPath p = new VariantPath(f);
+        double[][] poses = {
+            {p.startX, p.startY, direct ? 270 : f.heading(90)},
+            {p.p1X, p.p1Y, p.heading(DRIVE_P1) + (direct ? 180 : 0)},
+            {p.p1X, p.p1Y, p.heading(REAR_TURN)},
+            {p.p1X, p.p1Y, p.heading(DEPART)},
+            {p.p2X, p.p2Y, p.heading(DRIVE_P2)},
+            {p.p2X, p.p2Y, p.heading(CORNER)},
+            {p.parkX, p.parkY, p.heading(PARK)}
+        };
+        for (int i = 1; i < poses.length; i++) {
+            double[] a = poses[i-1], b = poses[i];
+            for (int j = 0; j <= 1000; j++) {
+                double t = j / 1000.0;
+                double x = a[0] + t*(b[0]-a[0]), y = a[1] + t*(b[1]-a[1]);
+                double angle = Math.toRadians(a[2] + t*(b[2]-a[2]));
+                boolean zone = false;
+                for (double[] part : PARTS) {
+                    Box box = new Box(x, y, angle, part[0], part[1], part[2]);
+                    assertTrue(box.inside());
+                    assertTrue(Math.abs(box.x-72) >= box.rx);
+                    assertFalse(box.overlaps(72, 72, 49.46/2, 38.95/2));
+                    assertFalse(box.flower());
+                    if (part == PARTS[0]) zone = box.overlaps(f.flipX ? 138.5 : 5.5, f.flipX ? 36 : 108, 5.5, 12);
                 }
+                if (i == 1 && j == 0) assertFalse(zone);
+                if (i == poses.length-1 && j == 1000) assertTrue(zone);
             }
-            assertTrue(p.reachesLoadingZone());
         }
+        assertTrue(p.reachesLoadingZone());
     }
 }
