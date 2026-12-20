@@ -8,12 +8,10 @@ Operatörün fiziksel olarak doğruladığı sürüm `4b9a3c60019730315ee8001c2c
 |---|---|---|---|---|---|
 | ITOBOT: RED NORMAL | ITOBOT: RED PARK | Seyirci | IDENTITY | RED AUDIENCE 34–37 | Saha testi |
 | ITOBOT: BLUE NORMAL | ITOBOT: BLUE PARK | Skor masası | BOTH | BLUE SCORING 42–45 | Saha testi |
-| — | ITOBOT: RED PARK MIRROR | Skor masası | Y + başlangıç ofseti | Yok | Saha testi |
-| — | ITOBOT: BLUE PARK MIRROR | Seyirci | X + başlangıç ofseti | Yok | Saha testi |
-| ITOBOT: RED MIRROR | — | Skor masası | Y + başlangıç ofseti | Yok | Atış kilitli |
-| ITOBOT: BLUE MIRROR | — | Seyirci | X + başlangıç ofseti | Yok | Atış kilitli |
+| ITOBOT: RED MIRROR | ITOBOT: RED PARK MIRROR | Skor masası | Y + başlangıç ofseti | RED SCORING 30–33 | Saha testi |
+| ITOBOT: BLUE MIRROR | ITOBOT: BLUE PARK MIRROR | Seyirci | X + başlangıç ofseti | BLUE AUDIENCE 38–41 | Saha testi |
 
-Kilitli seçenekler INIT'te gerekçeyi ve ilgili PARK MIRROR adını bildirir. START hareket başlatmaz. Park için doğrudan PARK MIRROR seçin.
+MIRROR seçiminde INIT ekranı koşullu atışı ve beklenen kümeyi gösterir. Uygun hedef bulunamazsa robot park rotasına devam eder. Kamerasız çalıştırmak için PARK MIRROR seçin.
 
 **Diğer ITOBOT otonomları** — TIMED AUTO, SAFE AUTO ve Auto Competition kırmızı rota kullanır. Auto Preload sabit kırmızı atıştır. Flower Maneuver Test yerel manevra içindir. Competition Path Dry Run kırmızı rota kullanır. Vision Cross Test ve kuru koşudaki küme seçimi geometriyi yansıtmaz. Navigation Path Test, Straight Tick Test ve Motion Sequence Test hareket tanılarıdır. Bu grupta ayrı kayıtlı aynalı saha rotası yoktur. Deneysel seçeneklerin mevcut kilitleri korunur.
 
@@ -21,7 +19,7 @@ Kilitli seçenekler INIT'te gerekçeyi ve ilgili PARK MIRROR adını bildirir. S
 
 [Resmî saha, şekil 9-2, 9-8, 9-12 ve 9-17](https://ftc-resources.firstinspires.org/ftc/game/manual-09) ile depodaki Route, TimedRoute ve docs/HARDWARE.md karşılaştırıldı. Nominal 144 × 144 inç planda orijin kırmızı seyirci köşesi, +X maviye, +Y skor masasına, açı +X'ten saat yönünün tersine. Bu eşleştirme kırmızı başlangıç, P1 atış doğrultusu ve kırmızı park konumuyla tutarlı. V3 mutlak konum ölçmez.
 
-NORMAL ve PARK aynı izi izler. Son iki satır yalnız PARK MIRROR içindir. Üçlüler (x, y, yol açısı °). P2 ve PARK geri sürülür. Son üç sütun kesintisiz şasi hedefleridir.
+NORMAL ve PARK aynı izi izler. Son iki satır MIRROR ve PARK MIRROR için ortaktır. Üçlüler (x, y, yol açısı °). P2 ve PARK geri sürülür. Son üç sütun kesintisiz şasi hedefleridir.
 
 | Dönüşüm | START | P1 | P2 | PARK | Arka dönüş | DEPART / P2 | CORNER / PARK |
 |---|---|---|---|---|---:|---:|---:|
@@ -32,7 +30,7 @@ NORMAL ve PARK aynı izi izler. Son iki satır yalnız PARK MIRROR içindir. Ü�
 
 270.5613° ile −89.4387° aynı yönü gösterir. X için (144−x, y, 180−θ), Y için (x, 144−y, −θ), BOTH için (144−x, 144−y, θ+180). NORMAL dönüşümleri ve V3 hareket profili korunur.
 
-### PARK MIRROR yerleşimi ve süre tahmini
+### MIRROR yerleşimi ve süre tahmini
 
 Önerilen x=58.924 ve x=85.076 başlangıçlarında 16 inç genişlik varsayımıyla FLOWER kutusuna 0.076 inç taşma var. START ve P1 aynı yönde 1.076 inç merkeze kaydırıldı. İlk doğru, başlık ve güç profili korundu. P2 önerildiği gibi kaldı. Parkı ittifak belirler. P2 ve PARK için şasi açısı atan2(−Δy, −Δx) ile bulunur ve önceki kesintisiz açıya en yakın değer seçilir. Arka dönüş −180°, çıkış −65.075626°, köşe −10.700289° olur. Üçü de saat yönündedir. Çıkış ve köşe freninden sonra 5° üstü hata sürüşü keser. V3'ün 18° eşiği bu küçük köşenin tamamen kaçırılmasını yakalamaz.
 
@@ -47,7 +45,13 @@ NORMAL ve PARK aynı izi izler. Son iki satır yalnız PARK MIRROR içindir. Ü�
 
 [V3 ölçüm kaydı A](timed-auto.md) geri sürüşlerde 1393 ms / 987.5 tik ve 2244 ms / 2054.75 tik veriyor. 387.75 tik / 0.265 m ile 0.757227 m ve 0.566418 m hedefleri yaklaşık 1108 ve 829 tiktir. 460 ms doğrusal kalkış ile son 300 ms yarı güce iniş tam güç eşdeğerinden 230 + 75 = 305 ms götürür. Aynı rampayı varsayarak ilk tahmin 305 + (ölçülen ms − 305) × hedef tik / ölçülen tik olur. Yaklaşık 1526 ve 1087 ms sonuçları 20 ms adımına yuvarlandı. V3 nominal mesafe ve süre oranları aynı yöntemle 1520 ve 1084 ms veriyor. Gerçek fren kayması, batarya, yük ve geçmiş güç farkı ölçülmeli. Bu süreler fiziksel kalibrasyon bekliyor.
 
-Frenler dahil nominal üst sınır 17820 ms, 29000 ms içinde kalan pay 11180 ms. Döngü ve I/O gecikmeleri payı azaltır. MIRROR P1'deki yakın kırmızı SCORING (30–33) ve mavi AUDIENCE (38–41) hücreleri başlangıçta aşağıdadır. Karşı yüzdeki açık hücreye bu noktadan engelsiz, doğrulanmış bir atış hattı yoktur. Yeni yaklaşma olmadan bile 2200 ms AIM ve 9000 ms atış eklenirse üst sınır 29020 ms olur. Ayrı yaklaşma ve tam atış için süre güvencesi yoktur. MIRROR atışları kapalı tutulur.
+Frenler dahil sürüşün nominal üst sınırı 17820 ms. P1 arka dönüşünden sonraki park bölümü en fazla 9900 ms sürer. Döngü ve donanım gecikmeleri bu tahminlere dahil değildir.
+
+### MIRROR koşullu atış
+
+Standart başlangıçta yakın RED SCORING ve BLUE AUDIENCE hücreleri aşağıdadır. Bu durumda atış beklenmez. Robot yalnız kendi tarafındaki yakın hücre yukarı döner ve P1'den geçerli bir gözlem alınırsa hizalamayı dener. Karşı yüzdeki hücreye yönelmez. Ek yaklaşma veya arama hareketi yoktur. Kamera kullanılamazsa doğrudan DEPART başlar. Görüntü akışı varken geçerli hedef yoksa robot sabit bekler. AIM en fazla 2200 ms sürer ve kalan süre yetersiz olduğunda erken biter.
+
+MIRROR atıcısı START'tan itibaren en geç 7700 ms içinde başlayabilir. 29000 ms toplam süreden 12000 ms park, 3000 ms hazırlık, 6000 ms besleme ve 300 ms döngü/yazım payı ayrılır. Şasi durduktan sonra atıcı komutundan hemen önce süre ve son hizalama karesinin yaşı tekrar denetlenir. Süre yetersizse veya kare 100 ms'yi aştıysa atış atlanır. Atış başladığında sonraki hedef kaybı beslemeyi kesmez. V3 şasi hareketi, arıza, STOP ve 17000 ms park rezervi kontrolleri sürer. NORMAL zamanlaması değişmedi.
 
 ## Saha ve görüş
 

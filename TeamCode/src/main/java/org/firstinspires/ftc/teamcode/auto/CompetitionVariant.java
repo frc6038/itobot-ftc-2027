@@ -19,17 +19,16 @@ enum CompetitionVariant {
         this.scoring = scoring;
         alliance = field.flipX ? "BLUE" : "RED";
         side = field.flipY ? "SCORING" : "AUDIENCE";
-        // Fig. 10-2. Only the normal approach faces the staged upward CELL.
-        target = scoring && !path.mirror ? alliance + " " + side : "NONE";
+        // The starting wall determines reachability. VisionIO checks the current HIVE orientation.
+        target = scoring ? alliance + " " + side : "NONE";
         label = "ITOBOT: " + name().replace('_', ' ');
     }
 
     boolean enabled() {
-        return path.reachesLoadingZone() && !(scoring && path.mirror);
+        return path.reachesLoadingZone();
     }
 
     String blockReason() {
-        return !path.reachesLoadingZone() ? "Outside loading zone"
-                : "Near CELL inactive - select " + alliance + " PARK MIRROR";
+        return "Outside loading zone";
     }
 }

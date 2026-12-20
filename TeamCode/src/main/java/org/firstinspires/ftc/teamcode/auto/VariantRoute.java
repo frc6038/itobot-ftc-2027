@@ -106,7 +106,9 @@ final class VariantRoute {
             switch (phase) {
                 case DRIVE_P1: enter(REAR_TURN, now); break;
                 case REAR_TURN:
-                    enter(variant.scoring ? AIM : DEPART, now);
+                    if (variant.scoring && path.mirror && !mirrorScoreFits(now))
+                        depart(now, "Insufficient scoring time");
+                    else enter(variant.scoring ? AIM : DEPART, now);
                     break;
                 case DEPART: enter(DRIVE_P2, now); break;
                 case DRIVE_P2: enter(CORNER, now); break;
@@ -129,11 +131,25 @@ final class VariantRoute {
         }
     }
 
+    // Leave three 100 ms loop/write margins for spin-up, feed and shutdown.
+    // The V3 cutoff already excludes the full 12 s park reserve.
+    private boolean mirrorScoreFits(long now) {
+        return now - start <= (CUTOFF_MS - SPINUP_MS - FEED_MS - 300) * MS;
+    }
+
+    // Recheck after drive STOP and intake I/O, only on the AIM -> SPINUP edge.
+    boolean confirmMirrorStart(long now) {
+        if (phase != SPINUP) return false;
+        if (mirrorScoreFits(now) && target.isFresh(now, MAX_TARGET_AGE_NANOS)) return true;
+        depart(now, "Alignment expired or insufficient scoring time");
+        return false;
+    }
+
     private void align(long now, long age, TargetObservation raw) {
         double previousTurn = wheels.frontLeft;
         wheels = WheelSpeeds.STOP;
         long left = CUTOFF_MS - elapsed(now);
-        if (age >= AIM_MS || left < SPINUP_MS + 300) {
+        if (age >= AIM_MS || left < SPINUP_MS + 300 || (variant.path.mirror && !mirrorScoreFits(now))) {
             depart(now, "Aim timeout or park reserve");
             return;
         }

@@ -16,6 +16,18 @@ public class InitialHiveTest {
                 new AprilTagPoseFtc(0, 40, 0, 0, 0, roll, 40, 0, 0), null, null, NOW);
     }
 
+    @Test public void mirrorClustersMustActuallyBeUpright() {
+        for (int i = 0; i < 4; i++) {
+            List<AprilTagDetection> flipped = Arrays.asList(cell(30+i, 7), cell(34+i, 176),
+                    cell(38+i, -6), cell(42+i, -175));
+            assertEquals("RED SCORING", VisionPortalVisionIO.select(flipped, "RED", NOW).identity);
+            assertEquals("BLUE AUDIENCE", VisionPortalVisionIO.select(flipped, "BLUE", NOW).identity);
+            List<AprilTagDetection> inactive = Arrays.asList(cell(30+i, -90), cell(38+i, 90));
+            assertFalse(VisionPortalVisionIO.select(inactive, "RED", NOW).visible);
+            assertFalse(VisionPortalVisionIO.select(inactive, "BLUE", NOW).visible);
+        }
+    }
+
     @Test public void stagedClustersAndRollBoundary() {
         for (int i = 0; i < 4; i++) {
             List<AprilTagDetection> staged = Arrays.asList(cell(30+i, 170), cell(34+i, 5),

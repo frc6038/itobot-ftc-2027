@@ -41,7 +41,8 @@ public abstract class CompetitionTimedAuto extends OpMode {
                 variant.path.startX, variant.path.startY, field.heading(90));
         telemetry.addData("Transform", field);
         telemetry.addData("Target", variant.target);
-        telemetry.addData("Mode", variant.scoring ? "SCORING" : "PARK ONLY");
+        telemetry.addData("Mode", !variant.scoring ? "PARK ONLY"
+                : variant.path.mirror ? "CONDITIONAL SCORING / PARK" : "SCORING");
         telemetry.addData("Source", BuildConfig.SOURCE_REVISION);
         if (!variant.enabled()) {
             finish("BLOCKED - " + variant.blockReason());
@@ -129,6 +130,10 @@ public abstract class CompetitionTimedAuto extends OpMode {
                 route.depart(commit, "Park reserve");
             } else if (before != route.phase) {
                 if (!scoring.intakeIO.channelReady()) { finish("Intake channel fault"); return; }
+                if (variant.path.mirror && before == AIM) {
+                    commit = System.nanoTime();
+                    if (late(cycle, commit) || !route.confirmMirrorStart(commit)) return;
+                }
                 if (TimedAuto.applyScoring(before, route.phase, scoring.shooter, scoring.intake)) {
                     route.scoringOutputStarted(System.nanoTime());
                 } else {
@@ -202,7 +207,7 @@ public abstract class CompetitionTimedAuto extends OpMode {
         public RedNormal() { super(CompetitionVariant.RED_NORMAL); }
     }
 
-    @Autonomous(name = "ITOBOT: RED MIRROR", group = "Blocked")
+    @Autonomous(name = "ITOBOT: RED MIRROR", group = "Field Test")
     public static final class RedMirror extends CompetitionTimedAuto {
         public RedMirror() { super(CompetitionVariant.RED_MIRROR); }
     }
@@ -212,7 +217,7 @@ public abstract class CompetitionTimedAuto extends OpMode {
         public BlueNormal() { super(CompetitionVariant.BLUE_NORMAL); }
     }
 
-    @Autonomous(name = "ITOBOT: BLUE MIRROR", group = "Blocked")
+    @Autonomous(name = "ITOBOT: BLUE MIRROR", group = "Field Test")
     public static final class BlueMirror extends CompetitionTimedAuto {
         public BlueMirror() { super(CompetitionVariant.BLUE_MIRROR); }
     }

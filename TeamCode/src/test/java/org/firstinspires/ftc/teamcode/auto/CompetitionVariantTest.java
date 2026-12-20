@@ -12,6 +12,8 @@ import java.security.MessageDigest;
 import java.util.*;
 import org.firstinspires.ftc.teamcode.auto.TimedRoute.Phase;
 import org.firstinspires.ftc.teamcode.drive.WheelSpeeds;
+import org.firstinspires.ftc.teamcode.mechanisms.intake.IntakeSubsystem;
+import org.firstinspires.ftc.teamcode.mechanisms.shooter.ShooterSubsystemTest.Rig;
 import org.firstinspires.ftc.teamcode.vision.TargetObservation;
 import org.junit.Test;
 
@@ -37,18 +39,21 @@ public class CompetitionVariantTest {
         Set<String> names = new HashSet<>();
         for (Class<?> entry : CompetitionTimedAuto.class.getClasses()) {
             Autonomous annotation = entry.getAnnotation(Autonomous.class);
-            if (annotation != null) assertTrue(names.add(annotation.name()));
+            if (annotation != null) {
+                assertNotEquals("Blocked", annotation.group());
+                assertTrue(names.add(annotation.name()));
+            }
         }
         assertEquals(8, names.size());
         for (CompetitionVariant v : CompetitionVariant.values()) {
             assertTrue(names.contains(v.label));
-            assertEquals(v != RED_MIRROR && v != BLUE_MIRROR, v.enabled());
+            assertTrue(v.enabled());
             assertEquals(!v.name().contains("PARK"), v.scoring);
         }
         assertEquals("RED AUDIENCE", RED_NORMAL.target);
         assertEquals("BLUE SCORING", BLUE_NORMAL.target);
-        assertEquals("NONE", RED_MIRROR.target);
-        assertEquals("NONE", BLUE_MIRROR.target);
+        assertEquals("RED SCORING", RED_MIRROR.target);
+        assertEquals("BLUE AUDIENCE", BLUE_MIRROR.target);
     }
 
     @Test public void geometryAndContinuousDrive() {
@@ -132,7 +137,7 @@ public class CompetitionVariantTest {
     }
 
     @Test public void opponentOrOtherCellCannotStartShooter() {
-        for (CompetitionVariant v : new CompetitionVariant[]{RED_NORMAL, BLUE_NORMAL}) {
+        for (CompetitionVariant v : new CompetitionVariant[]{RED_NORMAL, BLUE_NORMAL, RED_MIRROR, BLUE_MIRROR}) {
             for (String id : new String[]{"RED AUDIENCE","RED SCORING","BLUE AUDIENCE","BLUE SCORING"}) {
                 if (id.equals(v.target)) continue;
                 Run run = new Run(v);
@@ -145,9 +150,9 @@ public class CompetitionVariantTest {
         }
     }
 
-    @Test public void noHardwareParkAndBlockedMirrorScoring() {
+    @Test public void parkOnlyNeverNeedsScoringHardware() {
         for (CompetitionVariant v : CompetitionVariant.values()) {
-            if (v.enabled() && v.scoring) continue;
+            if (v.scoring) continue;
             CompetitionTimedAuto.Scoring io = new CompetitionTimedAuto.Scoring();
             io.init(v, null);
             assertEquals("", io.unavailable);
@@ -156,11 +161,6 @@ public class CompetitionVariantTest {
             assertNull(io.intakeIO);
             assertNull(io.intake);
             Run run = new Run(v);
-            if (!v.enabled()) {
-                assertEquals(ABORT, run.r.phase);
-                assertSame(WheelSpeeds.STOP, run.r.wheels);
-                continue;
-            }
             while (!run.r.done()) {
                 run.step(null, 0);
                 assertFalse(run.r.phase.spinning());
@@ -169,6 +169,109 @@ public class CompetitionVariantTest {
             assertEquals(COMPLETE, run.r.phase);
             assertEquals(Arrays.asList(DRIVE_P1, REAR_TURN, DEPART, DRIVE_P2, CORNER, PARK), run.phases);
             TimedAuto.stopAll(null, io.shooter, io.intake);
+        }
+    }
+
+    @Test public void mirrorWithoutTargetReplaysParkCommandsExceptStationaryAimWait() {
+        for (CompetitionVariant v : new CompetitionVariant[]{RED_MIRROR, BLUE_MIRROR}) {
+            Run run = new Run(v);
+            Run park = new Run(v == RED_MIRROR ? RED_PARK_MIRROR : BLUE_PARK_MIRROR);
+            while (!run.r.done()) {
+                run.step(null, 0);
+                park.step(null, 0);
+                while (run.r.phase == AIM) {
+                    assertSame(WheelSpeeds.STOP, run.r.wheels);
+                    run.step(null, 0);
+                }
+                assertEquals(park.r.phase, run.r.phase);
+                assertEquals(park.r.heading, run.r.heading, EPS);
+                assertEquals(park.r.wheels.frontLeft, run.r.wheels.frontLeft, EPS);
+                assertEquals(park.r.wheels.frontRight, run.r.wheels.frontRight, EPS);
+            }
+            assertEquals(COMPLETE, run.r.phase);
+            assertTrue(run.r.elapsed(run.now) < TimedRoute.DEADLINE_MS);
+        }
+    }
+
+    @Test public void activeMirrorCellRequiresAlignmentThenLatchesFullV3Shot() {
+        for (CompetitionVariant v : new CompetitionVariant[]{RED_MIRROR, BLUE_MIRROR}) {
+            Run run = new Run(v);
+            Rig rig = Rig.configured();
+            IntakeSubsystem intake = new IntakeSubsystem(p -> {}, 1, .25, .1);
+            long spin = 0, feed = 0, depart = 0;
+            int frames = 0;
+            while (!run.r.done()) {
+                Phase before = run.r.phase;
+                if (before.spinning()) rig.sample((int)((run.now+20*MS-spin)/MS), 0);
+                run.step(before == AIM ? v.target : null, frames < 4 ? 4 : 0);
+                if (before == AIM && ++frames <= 4) assertEquals(AIM, run.r.phase);
+                if (before.spinning() && !run.r.phase.spinning())
+                    TimedAuto.stopAll(null, rig.shooter, intake);
+                if (before != run.r.phase && run.r.phase.spinning()) {
+                    if (before == AIM) {
+                        assertTrue(run.r.confirmMirrorStart(run.now));
+                        spin = run.now;
+                    } else feed = run.now;
+                    assertTrue(TimedAuto.applyScoring(before, run.r.phase, rig.shooter, intake));
+                    run.r.scoringOutputStarted(run.now);
+                }
+                if (run.r.phase.spinning()) {
+                    assertSame(WheelSpeeds.STOP, run.r.wheels);
+                    assertTrue(rig.shooter.autoStatus().contains("shooterLeft=0.9 shooterRight=0.9"));
+                } else rig.assertStopped();
+                rig.assertFeed(run.r.phase == FEED);
+                assertEquals(run.r.phase == FEED ? 1 : 0, intake.getCommandedPower(), 0);
+                if (run.r.phase == DEPART && depart == 0) depart = run.now;
+            }
+            assertEquals(COMPLETE, run.r.phase);
+            assertTrue(spin > 0);
+            assertEquals(3000*MS, feed-spin);
+            assertEquals(6000*MS, depart-feed);
+            assertTrue(run.r.elapsed(depart) <= TimedRoute.CUTOFF_MS);
+        }
+    }
+
+    @Test public void mirrorRejectsLateAlignmentAndRechecksBudgetAtHardwareWrite() {
+        for (long at : new long[]{7700, 7720}) {
+            Run run = new Run(RED_MIRROR);
+            while (!run.r.done() && run.r.elapsed(run.now) < at-20) run.step(null, 0);
+            assertEquals(AIM, run.r.phase);
+            run.step(RED_MIRROR.target, 0);
+            if (at == 7700) {
+                assertEquals(SPINUP, run.r.phase);
+                assertFalse(run.r.confirmMirrorStart(run.now + MS));
+            }
+            assertEquals(DEPART, run.r.phase);
+            while (!run.r.done()) run.step(null, 0);
+            assertEquals(COMPLETE, run.r.phase);
+            assertFalse(run.phases.contains(FEED));
+        }
+    }
+
+    @Test public void staleAlignmentAtWriteSkipsMirrorShot() {
+        Run run = new Run(BLUE_MIRROR);
+        while (!run.r.done() && run.r.phase != AIM) run.step(null, 0);
+        // First admissible frame is 60 ms old, then another 41 ms of hardware I/O.
+        while (run.r.phase == AIM && run.r.elapsed(run.now) < 6900) run.step(null, 0);
+        run.now += 20*MS;
+        run.r.step(run.now, run.ticks, run.yaw, frame(BLUE_MIRROR.target, 0, run.now-60*MS));
+        assertEquals(SPINUP, run.r.phase);
+        run.now += 41*MS;
+        assertFalse(run.r.confirmMirrorStart(run.now));
+        assertEquals(DEPART, run.r.phase);
+        while (!run.r.done()) run.step(null, 0);
+        assertEquals(COMPLETE, run.r.phase);
+    }
+
+    @Test public void lostOrOffAxisMirrorCellSkipsShotAndParks() {
+        for (double error : new double[]{5, 21}) {
+            Run run = new Run(BLUE_MIRROR);
+            while (!run.r.done() && run.r.phase != AIM) run.step(null, 0);
+            run.step(BLUE_MIRROR.target, error);
+            assertEquals(error <= 20, run.r.wheels.frontLeft != 0);
+            while (!run.r.done()) run.step(null, 0);
+            assertEquals(COMPLETE, run.r.phase);
+            assertFalse(run.phases.contains(SPINUP));
         }
     }
 
@@ -244,7 +347,7 @@ public class CompetitionVariantTest {
     }
 
     @Test public void stopAndDeadlineLatch() {
-        for (CompetitionVariant v : new CompetitionVariant[]{RED_PARK_MIRROR, BLUE_PARK_MIRROR, BLUE_PARK}) {
+        for (CompetitionVariant v : new CompetitionVariant[]{RED_MIRROR, BLUE_MIRROR, RED_PARK_MIRROR, BLUE_PARK_MIRROR, BLUE_PARK}) {
             checkTermination(v, true);
             checkTermination(v, false);
         }
