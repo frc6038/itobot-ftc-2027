@@ -18,6 +18,8 @@ final class VariantRoute {
     private static final long MS = 1_000_000L;
     final CompetitionVariant variant;
     private final boolean direct;
+    static final long MIRROR_DELAY_MS = 8000;
+    private boolean waiting;
     final VariantPath path;
 
     static VariantRoute direct(CompetitionVariant variant, long now) {
@@ -53,6 +55,7 @@ final class VariantRoute {
         this.direct = direct;
         this.variant = variant;
         start = since = now;
+        waiting = direct && path.mirror;
         heading = phaseHeading = variant.field.heading(direct ? 270 : 90);
         aim = direct ? null : new HorizontalAimController(AIM_KP, .55, .85,
                 AIM_TOLERANCE_RADIANS, AIM_BEARING_OFFSET_RADIANS, MAX_TARGET_AGE_NANOS);
@@ -61,6 +64,7 @@ final class VariantRoute {
     }
 
     long elapsed(long now) { return (now - start) / MS; }
+    boolean waiting() { return waiting && !done(); }
     boolean done() { return phase == ABORT || phase == COMPLETE; }
 
     void abort(String why) {
@@ -95,6 +99,13 @@ final class VariantRoute {
         if (now < start || elapsed(now) >= DEADLINE_MS) { abort("Deadline"); return; }
         if (!sensors(now, ticks, yaw)) return;
         last = now;
+        // Keep the START deadline and sensor history live throughout the hold.
+        if (waiting) {
+            wheels = WheelSpeeds.STOP;
+            if (elapsed(now) < MIRROR_DELAY_MS) return;
+            waiting = false;
+            since = now; // Full DRIVE_P1 ramp even if this loop arrives late.
+        }
         long age = (now - since) / MS;
         if (phase == AIM) {
             align(now, age, raw);

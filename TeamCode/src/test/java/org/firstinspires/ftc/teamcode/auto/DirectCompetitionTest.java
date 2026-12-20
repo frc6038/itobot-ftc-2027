@@ -32,9 +32,10 @@ public class DirectCompetitionTest {
             run.step(now, new int[3], 0, false);
             now += 20000000L;
             run.step(now, new int[3], 0, false);
-            assertTrue(run.route.wheels.frontLeft < 0);
+            assertTrue(run.route.waiting());
+            assertSame(WheelSpeeds.STOP, run.route.wheels);
             if (deadline) {
-                now += 29000000000L;
+                now = 1000000000L + 29000000000L;
                 run.step(now, new int[3], 0, false);
                 assertEquals("Deadline", run.route.reason);
             }
@@ -42,6 +43,31 @@ public class DirectCompetitionTest {
             assertEquals(ABORT, run.route.phase);
             assertSame(WheelSpeeds.STOP, run.route.wheels);
         }
+    }
+
+    @Test public void mirrorBoundaryDoesNotConsumeRampOrSuspendSensorChecks() {
+        long ms = 1_000_000L;
+        int[] ticks = new int[3];
+        VariantRoute r = VariantRoute.direct(CompetitionVariant.RED_PARK_MIRROR, ms);
+        for (int t = 0; t < 8000; t += 20) r.stepDirect((t+1)*ms,ticks,0);
+        r.stepDirect(8000*ms,ticks,0); // 7999 ms elapsed
+        assertTrue(r.waiting());
+        assertSame(WheelSpeeds.STOP,r.wheels);
+        r.stepDirect(8031*ms,ticks,0);
+        assertFalse(r.waiting());
+        assertEquals(0,r.wheels.frontLeft,0);
+        r.stepDirect(8051*ms,ticks,0);
+        VariantRoute original = VariantRoute.direct(CompetitionVariant.RED_PARK_MIRROR,ms);
+        original.stepDirect(ms,ticks,0);
+        original.stepDirect(21*ms,ticks,1);
+        assertEquals(ABORT,original.phase);
+        assertEquals("Loop gap or IMU jump",original.reason);
+        assertTrue(r.wheels.frontLeft < 0 && Math.abs(r.wheels.frontLeft) < .04);
+        assertEquals(8050,r.elapsed(8051*ms));
+        assertEquals(11520,DRIVE_P1.driveMs + DEPART.driveMs + r.path.driveMs(DRIVE_P2)
+                + CORNER.driveMs + r.path.driveMs(PARK) + 3*TimedRoute.LINE_BRAKE_MS
+                + 2*TimedRoute.TURN_BRAKE_MS);
+        assertTrue(11520 + VariantRoute.MIRROR_DELAY_MS < TimedRoute.DEADLINE_MS);
     }
 
     private void simulate(CompetitionVariant selection) {
@@ -90,6 +116,12 @@ public class DirectCompetitionTest {
                 rig.assertStopped();
                 assertEquals(0, intake.getCommandedPower(), 0);
             }
+            if (mirror && t < 8000) {
+                assertTrue(route.waiting());
+                assertSame(WheelSpeeds.STOP, w);
+                continue; // Compare the entire post-delay trace with the original CRC.
+            }
+            assertFalse(route.waiting());
             assertNotEquals(AIM, route.phase);
             assertNotEquals(REAR_TURN, route.phase);
             if (w.frontLeft != 0) {
@@ -116,6 +148,7 @@ public class DirectCompetitionTest {
                 }
             }
             if (route.done()) {
+                if (mirror) assertEquals(8000 + 8060, t);
                 assertEquals(parkMs + 460, t - parkStart); // 450 ms brake sampled at 20 ms
                 break;
             }

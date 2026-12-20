@@ -10,6 +10,7 @@ import org.firstinspires.ftc.teamcode.BuildConfig;
 import org.firstinspires.ftc.teamcode.auto.TimedRoute.Phase;
 import org.firstinspires.ftc.teamcode.config.RobotConfig.Drive;
 import org.firstinspires.ftc.teamcode.config.RobotConfig.Intake;
+import org.firstinspires.ftc.teamcode.config.RobotConfig.Shooter;
 import org.firstinspires.ftc.teamcode.control.RevImuHeadingSource;
 import org.firstinspires.ftc.teamcode.drive.DriveIO;
 import org.firstinspires.ftc.teamcode.drive.RevMecanumDriveIO;
@@ -49,7 +50,7 @@ public class RedDirectShoot extends OpMode {
     @Override public void init() {
         telemetry.addLine(label + " / NO VISION");
         telemetry.addLine(variant.directScoring() ? "FIRES AT START / rear aimed at " + variant.target
-                : variant.path.mirror ? "PARK ONLY / MIRROR CELL NOT GUARANTEED" : "PARK ONLY");
+                : variant.path.mirror ? "PARK ONLY / 8 s STATIONARY AFTER START" : "PARK ONLY");
         telemetry.addData("Front against wall", "%s / %.0f deg", variant.side,
                 (variant.field.heading(270) + 360) % 360);
         telemetry.addData("Pivot (in)", "(%.3f, %.4f) / reverse to P1", variant.path.startX, variant.path.startY);
@@ -65,6 +66,14 @@ public class RedDirectShoot extends OpMode {
             };
             imu = new RevImuHeadingSource(hardwareMap);
             snapshot = new DriveSnapshot(hardwareMap, 3);
+            if (competition && variant.path.mirror) {
+                drive.stop();
+                // Clear any configured scoring outputs without requiring scoring hardware.
+                for (String name : new String[]{Shooter.LEFT_NAME, Shooter.RIGHT_NAME, Shooter.FEEDER_NAME, Intake.NAME}) {
+                    DcMotorEx motor = hardwareMap.tryGet(DcMotorEx.class, name);
+                    if (motor != null) motor.setPower(0);
+                }
+            }
             if (!variant.directScoring()) return;
             intakeIO = new RevIntakeIO(hardwareMap);
             intake = new IntakeSubsystem(intakeIO, Intake.INTAKE_POWER,
@@ -105,10 +114,11 @@ public class RedDirectShoot extends OpMode {
                 drive.setAutonomousWheelSpeeds(route.wheels);
                 if (drive.forwardLimited() || drive.forwardUnobserved()) { finish("Drive inhibited"); return; }
             }
-            session.sample(route.phase.name(), cycle, ticks, yaw, imu.yawRateRadiansPerSecond(),
+            String state = route.waiting() ? "MIRROR_WAIT" : route.phase.name();
+            session.sample(state, cycle, ticks, yaw, imu.yawRateRadiansPerSecond(),
                     route.wheels, route.wheels, "heading=" + route.heading + (shooter == null ? " park only"
                     : " " + shooter.autoStatus() + " intake=" + intake.getCommandedPower()));
-            telemetry.addData(label, "%s / %d ms / %.1f deg", route.phase, route.elapsed(cycle), route.heading);
+            telemetry.addData(label, "%s / %d ms / %.1f deg", state, route.elapsed(cycle), route.heading);
         } catch (RuntimeException e) {
             finish("Hardware I/O: " + e);
         }
