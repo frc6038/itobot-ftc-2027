@@ -173,7 +173,7 @@ public final class ShooterSubsystem {
             run = next;
             if (!readHardware(true)) return;
             if (next.legacy()) {
-                setSharedPower(next == Run.SHOOT_TAXI ? 0.95
+                setSharedPower(next == Run.SHOOT_TAXI ? 1.0
                         : next == Run.RED_DIRECT ? 0.90
                         : next == Run.LEGACY_AUTO ? AUTO_POWER : TELEOP_POWER);
                 legacyStarted = clock.getAsLong();
